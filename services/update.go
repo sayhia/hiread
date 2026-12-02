@@ -220,17 +220,16 @@ func assetMatcher(_ updater.CheckRequest, assets []github.ReleaseAsset) int {
 		if runtime.GOARCH == "amd64" {
 			macArch = "intel"
 		}
-		// Prefer the .dmg installer; fall back to the .zip bundle.
-		if i := find("macos", macArch, ".dmg"); i >= 0 {
-			return i
-		}
+		// The updater only unpacks .zip / .tar.gz (detectArchive). A .dmg is not
+		// an archive it can extract, so picking it would stage a disk image as
+		// if it were the binary and the swap would leave the old build running.
 		return find("macos", macArch, ".zip")
 	case "windows":
-		if i := find("windows", "-setup.exe"); i >= 0 {
-			return i
-		}
+		// Likewise skip the NSIS installer: only the .zip carries hiread.exe.
 		return find("windows", runtime.GOARCH, ".zip")
 	case "linux":
+		// AppImage is a single self-contained executable, so replacing it in
+		// place is exactly what the updater should do; tar.gz is the fallback.
 		if i := find("linux", runtime.GOARCH, ".appimage"); i >= 0 {
 			return i
 		}
