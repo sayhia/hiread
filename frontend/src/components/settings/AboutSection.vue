@@ -15,6 +15,7 @@ import { copyText } from "../../lib/clipboard";
 import { formatFileSize } from "../../lib/bookMeta";
 import type { AppInfo, StorageStats, UpdateInfo } from "../../types";
 import Icon from "../Icon.vue";
+import SettingFlag from "./SettingFlag.vue";
 
 const { t, locale } = useI18n();
 const ui = useUi();
@@ -219,6 +220,23 @@ async function copyDiagnostics(): Promise<void> {
       <span>{{ t("settings.advanced.dbUsageDesc", { books: storage.bookCount, chapters: storage.chapterCount }) }}</span>
       <span>·</span>
       <span>{{ formatFileSize(storage.dbBytes) }}</span>
+    </div>
+
+    <!-- Background update flow: checking and downloading happen on their own;
+         applying still needs an explicit Restart so a session is never cut. -->
+    <div class="about-auto-update">
+      <SettingFlag
+        setting-key="update_auto_check"
+        :label="t('settings.about.autoCheck')"
+        :desc="t('settings.about.autoCheckDesc')"
+        :fallback="true"
+      />
+      <SettingFlag
+        setting-key="update_auto_download"
+        :label="t('settings.about.autoDownload')"
+        :desc="t('settings.about.autoDownloadDesc')"
+        :fallback="true"
+      />
     </div>
 
     <div class="about-colophon">

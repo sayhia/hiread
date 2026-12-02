@@ -18,6 +18,7 @@ vi.mock("../api", () => ({
   coverBytes: vi.fn(async () => new Uint8Array()),
   setBookFlag: vi.fn(async () => {}),
   setSetting: vi.fn(async () => {}),
+  getSetting: vi.fn(async () => null),
   refreshTray: vi.fn(async () => {}),
 }));
 
