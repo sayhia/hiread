@@ -28,7 +28,7 @@ permissions:
   contents: write
 
 env:
-  WAILS3_VERSION: v3.0.0-alpha2.103
+  WAILS3_VERSION: v3.0.0
   APPIMAGE_EXTRACT_AND_RUN: "1"
 
 jobs:
