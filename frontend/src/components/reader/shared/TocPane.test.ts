@@ -26,6 +26,7 @@ const i18n = createI18n({ legacy: false, locale: "en", messages: { en } });
 
 beforeEach(() => {
   localStorage.clear();
+  vi.mocked(api.listBookHighlights).mockReset().mockResolvedValue([]);
 });
 
 // jsdom has no layout, so offsetParent is always null — which would filter
@@ -181,6 +182,43 @@ describe("TocPane arrow-key navigation", () => {
       chapterIndex: 2,
       snippet: "hello <mark>world</mark>",
     });
+    w.unmount();
+  });
+});
+
+// A .toc-note advertises role="button" and tabindex="0", so both Enter and
+// Space must activate it. Without Space, the key only scrolls the page.
+describe("highlight notes keyboard activation", () => {
+  it("activates a note with Space", async () => {
+    const note = {
+      id: 42,
+      bookId: 7,
+      chapterIndex: 1,
+      quote: "a passage",
+      prefix: "",
+      suffix: "",
+      textOffset: 0,
+      color: "yellow",
+      note: "",
+      createdAt: "",
+      bookTitle: "Book",
+      bookAuthor: null,
+      chapterTitle: "Two",
+    };
+    vi.mocked(api.listBookHighlights).mockResolvedValue([note]);
+    const w = make();
+    await flushPromises();
+    await flushPromises();
+
+    const tabs = w.findAll('[role="tab"]');
+    expect(tabs.length).toBe(3);
+    await tabs[2].trigger("click"); // tab order: contents, bookmarks, notes
+    await flushPromises();
+
+    const rows = w.findAll(".toc-note");
+    expect(rows.length).toBe(1);
+    await rows[0].trigger("keydown", { key: " " });
+    expect(w.emitted("focus-highlight")).toContainEqual([1, 42]);
     w.unmount();
   });
 });

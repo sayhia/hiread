@@ -18,6 +18,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/updater"
+	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
+
 	"hiread/internal/apperr"
 )
 
@@ -26,7 +30,7 @@ import (
 var appVersion = "0.1.0"
 
 // releaseAPI is the GitHub "latest release" endpoint for the app repository.
-const releaseAPI = "https://api.github.com/repos/sunmking/hiread/releases/latest"
+const releaseAPI = "https://api.github.com/repos/sayhia/hiread/releases/latest"
 
 // AppInfo identifies this build — the About pane's version line and the
 // "copy diagnostics" affordance (version + platform for bug reports).
@@ -117,4 +121,62 @@ func versionLess(a, b string) bool {
 		}
 	}
 	return false
+}
+
+// InitUpdater wires the Wails in-app updater to this repository's GitHub
+// Releases. Called once from main.go after application.New.
+//
+// v3.0.0 does not render the updater's own window yet ("Not yet wired in v1"),
+// so the About pane drives the flow — Check, DownloadAndInstall, Restart — and
+// shows progress from the wails:updater:* events itself.
+func InitUpdater() error {
+	app := application.Get()
+	if app == nil {
+		return apperr.Code("updaterUnavailable")
+	}
+	provider, err := github.New(github.Config{
+		Repository: "sayhia/hiread",
+		// The release workflow publishes SHA256SUMS.txt, so the download is
+		// verified against it while streaming.
+		ChecksumAsset: "SHA256SUMS.txt",
+	})
+	if err != nil {
+		return apperr.Wrap("updater", err)
+	}
+	return app.Updater.Init(updater.Config{
+		CurrentVersion: appVersion,
+		Providers:      []updater.Provider{provider},
+	})
+}
+
+// DownloadAndInstallUpdate runs a fresh check and, when a newer release
+// exists, downloads and verifies it through the Wails updater. The staged
+// payload is swapped in by RestartApp; returns the "noUpdate" code when the
+// running build is already newest.
+func (s *SystemService) DownloadAndInstallUpdate() error {
+	app := application.Get()
+	if app == nil {
+		return apperr.Code("updaterUnavailable")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	rel, err := app.Updater.Check(ctx)
+	if err != nil {
+		return apperr.Wrap("updater", err)
+	}
+	if rel == nil {
+		return apperr.Code("noUpdate")
+	}
+	return app.Updater.DownloadAndInstall(ctx)
+}
+
+// RestartApp hands the staged update to the updater helper, which waits for
+// this process to exit, replaces the on-disk binary and relaunches. Errors
+// with updater.ErrNotReady when nothing was staged.
+func (s *SystemService) RestartApp() error {
+	app := application.Get()
+	if app == nil {
+		return apperr.Code("updaterUnavailable")
+	}
+	return app.Updater.Restart(context.Background())
 }

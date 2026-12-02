@@ -20,6 +20,7 @@ const props = defineProps<{
   bookId: number;
   bookTitle: string;
   chapterTitle?: string;
+  bookPercent?: number;
   scrolled: boolean;
   chromeVisible: boolean;
   tocOpen: boolean;
@@ -58,6 +59,7 @@ const props = defineProps<{
   onStopSpeech: () => void;
   onToggleAuto: () => void;
   onCloseType: () => void;
+  onCopyChapter?: () => void;
   onOpenSettings: (section?: string) => void;
 }>();
 
@@ -115,9 +117,10 @@ const autoLabel = computed(() =>
     <div class="reader-toolbar reader-toolbar-v2" v-bind="isMac ? { 'data-tauri-drag-region': true } : {}">
       <div class="tb-cluster-start">
         <button
+          type="button"
           :class="['tb-btn', tocOpen ? 'on' : '']"
           @click="onToggleToc"
-          :title="t('reader.toc')"
+          :title="`${t('reader.toc')} (C)`"
           :aria-label="t('reader.toc')"
           :aria-expanded="tocOpen"
         >
@@ -127,12 +130,18 @@ const autoLabel = computed(() =>
 
       <div class="tb-title-stack">
         <span class="tb-title-primary" :title="titlePrimary">{{ titlePrimary }}</span>
-        <span v-if="titleSecondary" class="tb-title-secondary" :title="titleSecondary">{{ titleSecondary }}</span>
+        <span v-if="titleSecondary" class="tb-title-secondary" :title="titleSecondary">
+          {{ titleSecondary }}
+          <span v-if="bookPercent != null && bookPercent > 0" class="tb-progress-chip">
+            · {{ Math.round(bookPercent * 100) }}%
+          </span>
+        </span>
       </div>
 
       <div class="tb-cluster-end">
         <div class="tb-cluster">
           <button
+            type="button"
             :class="['tb-btn', 'tb-type', typeOpen ? 'on' : '']"
             @click="onToggleType"
             :title="t('reader.type.title')"
@@ -144,6 +153,7 @@ const autoLabel = computed(() =>
 
           <div class="tb-trans">
             <button
+              type="button"
               :class="['tb-btn', 'tb-trans-main', transView !== 'original' ? 'on' : '']"
               @click="onToggleTranslation"
               :title="t('reader.tbTranslate')"
@@ -154,6 +164,7 @@ const autoLabel = computed(() =>
               <Icon v-else name="refresh" :size="16" class="spinning" />
             </button>
             <button
+              type="button"
               :class="[
                 'tb-btn',
                 'tb-trans-caret',
@@ -184,6 +195,7 @@ const autoLabel = computed(() =>
           </div>
 
           <button
+            type="button"
             v-if="speechSupported"
             :class="['tb-btn', speechSpeaking ? 'on' : '']"
             @click="onToggleSpeech"
@@ -195,6 +207,7 @@ const autoLabel = computed(() =>
             <Icon :name="speechIcon" :size="16" />
           </button>
           <button
+            type="button"
             :class="['tb-btn', autoScrolling ? 'on' : '']"
             @click="onToggleAuto"
             :title="autoLabel"
@@ -204,8 +217,20 @@ const autoLabel = computed(() =>
             <Icon :name="autoScrolling ? 'pause' : 'play'" :size="16" />
           </button>
 
+          <button
+            type="button"
+            :class="['tb-btn', 'tb-focus-btn', ui.focusMode ? 'on' : '']"
+            @click="ui.setFocusMode(!ui.focusMode)"
+            :title="`${t('reader.focus')} (F)`"
+            :aria-label="t('reader.focus')"
+            :aria-pressed="ui.focusMode"
+          >
+            <Icon name="focus" :size="16" />
+          </button>
+
           <div class="tb-more" ref="moreEl">
             <button
+              type="button"
               :class="['tb-btn', moreOpen || summaryOpen ? 'on' : '']"
               @click="onToggleMore"
               :title="t('reader.more')"
@@ -216,34 +241,65 @@ const autoLabel = computed(() =>
               <Icon name="more" :size="16" />
             </button>
             <div v-if="moreOpen" ref="moreMenuEl" class="tb-more-menu" role="menu" @keydown="onMoreKey">
-              <button role="menuitem" @click="pickMore(onAddBookmark)">
+              <button type="button" role="menuitem" @click="pickMore(onAddBookmark)">
                 <Icon name="bookmark" :size="14" />
                 {{ t("reader.addBookmark") }}
               </button>
               <button
+                type="button"
                 role="menuitem"
                 :class="{ on: summaryOpen }"
                 @click="pickMore(onToggleSummary)"
               >
                 <Icon name="sparkle" :size="14" />
-                {{ t("reader.summarize") }}
-              </button>
-              <div class="tb-more-sep" />
-              <button role="menuitem" :class="{ on: isFavorite }" @click="pickMore(onFavorite)">
-                <Icon :name="isFavorite ? 'star-fill' : 'star'" :size="14" />
-                {{ isFavorite ? t("library.unfavorite") : t("library.favorite") }}
-              </button>
-              <button role="menuitem" :class="{ on: isFinished }" @click="pickMore(onFinish)">
-                <Icon name="check-all" :size="14" />
-                {{ isFinished ? t("library.markUnfinished") : t("library.markFinished") }}
+                <span>{{ t("reader.summarize") }}</span>
+                <kbd class="tb-menu-kbd">I</kbd>
               </button>
               <button
+                type="button"
+                role="menuitem"
+                @click="pickMore(() => ui.requestAi(undefined, 'ask', bookId))"
+              >
+                <Icon name="search" :size="14" />
+                <span>{{ t("ai.ask") }}</span>
+              </button>
+              <button
+                v-if="onCopyChapter"
+                type="button"
+                role="menuitem"
+                class="tb-copy-chapter-item"
+                @click="pickMore(onCopyChapter)"
+              >
+                <Icon name="copy" :size="14" />
+                <span>{{ t("reader.copyChapter") }}</span>
+              </button>
+              <div class="tb-more-sep" />
+              <button type="button" role="menuitem" :class="{ on: isFavorite }" @click="pickMore(onFavorite)">
+                <Icon :name="isFavorite ? 'star-fill' : 'star'" :size="14" />
+                <span>{{ isFavorite ? t("library.unfavorite") : t("library.favorite") }}</span>
+              </button>
+              <button type="button" role="menuitem" :class="{ on: isFinished }" @click="pickMore(onFinish)">
+                <Icon name="check-all" :size="14" />
+                <span>{{ isFinished ? t("library.markUnfinished") : t("library.markFinished") }}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                @click="pickMore(() => ui.setTheme(ui.resolvedTheme === 'dark' ? 'light' : 'dark'))"
+              >
+                <Icon :name="ui.resolvedTheme === 'dark' ? 'sun' : 'moon'" :size="14" />
+                <span>{{ t("commandPalette.actionToggleTheme") }}</span>
+                <kbd class="tb-menu-kbd">⇧D</kbd>
+              </button>
+              <button
+                type="button"
                 role="menuitem"
                 :class="{ on: ui.focusMode }"
                 @click="pickMore(() => ui.setFocusMode(!ui.focusMode))"
               >
                 <Icon name="focus" :size="14" />
-                {{ t("reader.focus") }}
+                <span>{{ t("reader.focus") }}</span>
+                <kbd class="tb-menu-kbd">F</kbd>
               </button>
             </div>
           </div>

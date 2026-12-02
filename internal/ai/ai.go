@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,9 +32,13 @@ import (
 const requestTimeout = 300 * time.Second
 
 // MaxTokens is the output token cap for summaries / Q&A / digests, applied to
-// every provider so a response stays bounded in length and cost. Mirrors
-// ai.rs MAX_TOKENS.
-const MaxTokens = 1024
+// every provider so a response stays bounded in length and cost.
+//
+// The Rust original used 1024, which is too small for conversation: a detailed
+// answer to "summarise this book" ran past it and ended mid-sentence, reading
+// as a truncated reply. This is an upper bound, not a target, so raising it
+// only allows longer answers; it does not spend more tokens on short ones.
+const MaxTokens = 4096
 
 // maxSSEBuffer is a hard cap on the SSE line buffer. A well-behaved provider
 // delimits every event with a newline, so the buffer never holds more than a
@@ -58,6 +63,20 @@ const (
 	// keys above (which stay as the pre-multi-provider fallback).
 	settingProviders      = "ai_providers"
 	settingActiveProvider = "ai_active_provider"
+
+	// The assistant's output cap is user-tunable: a local model with a small
+	// max_output_tokens rejects a larger request, so the user can dial it down.
+	settingMaxTokens = "ai_max_tokens"
+)
+
+// Clamp band for the user-configured output cap, so a typo cannot ask for 1
+// token or a billion. The ceiling tracks what current models accept: GPT-4.1
+// caps output at 32,768; Claude Sonnet 4.5 at 64K (its successors at 128K);
+// DeepSeek documents up to 384K. 32,768 covers every mainstream model's
+// practical range while leaving the slider usable.
+const (
+	minMaxTokens = 256
+	maxMaxTokens = 32768
 )
 
 // Default models and API roots per provider, mirroring ai.rs.
@@ -160,6 +179,41 @@ func (c Config) Settings() LLMSettings {
 // ai_api_key / ai_model / ai_base_url. Returns a "noAiKey" coded error when no
 // usable API key is set.
 func ConfigFromSettings(ctx context.Context, q db.Querier) (Config, error) {
+	cfg, err := baseAIConfig(ctx, q)
+	if err != nil {
+		return Config{}, err
+	}
+	// The output cap is a separate knob from provider identity, so it applies
+	// after either path (saved profiles or the legacy single-provider keys).
+	return withMaxTokens(ctx, q, cfg), nil
+}
+
+// withMaxTokens overrides the default output cap with the stored one. A missing
+// or unparsable value keeps the default; an out-of-band value is clamped rather
+// than rejected, so a bad setting never blocks the assistant.
+func withMaxTokens(ctx context.Context, q db.Querier, cfg Config) Config {
+	raw, err := db.GetSetting(ctx, q, settingMaxTokens)
+	if err != nil || raw == nil {
+		return cfg
+	}
+	if n, convErr := strconv.Atoi(strings.TrimSpace(*raw)); convErr == nil {
+		cfg.maxTokens = clampMaxTokens(n)
+	}
+	return cfg
+}
+
+func clampMaxTokens(n int) int {
+	if n < minMaxTokens {
+		return minMaxTokens
+	}
+	if n > maxMaxTokens {
+		return maxMaxTokens
+	}
+	return n
+}
+
+// baseAIConfig resolves provider / key / model / base URL from settings.
+func baseAIConfig(ctx context.Context, q db.Querier) (Config, error) {
 	// Prefer the multi-provider list + active id. ok=false means no usable list
 	// is stored, so fall back to the legacy single-provider keys (older configs,
 	// or before the frontend migrates them into a profile).

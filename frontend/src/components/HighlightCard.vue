@@ -18,12 +18,14 @@
 // CJK-aware micro-typography, and every state change (grounded hover,
 // seated press, dark glass-rim catch) rides one damped motion signature.
 
-import { computed } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { HighlightWithContext } from "../types";
 import { relTime } from "../lib/time";
 import { highlightBg, highlightSwatch } from "../lib/highlightColors";
+import { toast } from "../stores/toasts";
 import Icon from "./Icon.vue";
+import { copyText } from "../lib/clipboard";
 
 const props = withDefaults(
   defineProps<{
@@ -52,6 +54,9 @@ const emit = defineEmits<{
   /** Toggle this card's multi-select membership. The originating event rides
    *  along (mouse or keyboard) so the pane can read shiftKey for ranges. */
   (e: "toggle", h: HighlightWithContext, ev: MouseEvent | KeyboardEvent): void;
+  (e: "filter-book", bookTitle: string): void;
+  (e: "ask-ai", h: HighlightWithContext): void;
+  (e: "card", h: HighlightWithContext): void;
 }>();
 
 // The card's one colour channel: --hl paints the spine, --hl-wash backs the
@@ -106,6 +111,27 @@ function onContextmenu(e: MouseEvent): void {
 // `<button>` semantics we give up by using a div as the interactive root.
 // While a multi-select is in progress they toggle membership instead —
 // keyboard parity with the click routing above.
+const copied = ref(false);
+const expanded = ref(false);
+const isLongQuote = computed(() => props.highlight.quote.length > 160);
+let copiedTimer: number | undefined;
+onBeforeUnmount(() => clearTimeout(copiedTimer));
+
+async function onCopyQuote(e: MouseEvent): Promise<void> {
+  e.stopPropagation();
+  try {
+    if (!(await copyText(props.highlight.quote))) { throw new Error("copy"); }
+    copied.value = true;
+    toast.show(t("highlights.quoteCopied"));
+    clearTimeout(copiedTimer);
+    copiedTimer = window.setTimeout(() => {
+      copied.value = false;
+    }, 1500);
+  } catch {
+    // Ignore clipboard rejection in restricted environments
+  }
+}
+
 function onKeydown(e: KeyboardEvent): void {
   if (e.key === "Enter" || e.key === " ") {
     e.preventDefault();
@@ -116,16 +142,16 @@ function onKeydown(e: KeyboardEvent): void {
 </script>
 
 <template>
-  <div
+  <article
     :class="['hl-card', { active: selected, checkable, selecting, checked }]"
     :style="colorVars"
-    role="button"
     :tabindex="0"
     @click="onClick"
     @keydown="onKeydown"
     @contextmenu="onContextmenu"
   >
     <button
+      type="button"
       v-if="checkable"
       class="hlc-check"
       :title="t('highlights.select')"
@@ -136,265 +162,68 @@ function onKeydown(e: KeyboardEvent): void {
     >
       <Icon v-if="checked" name="check" :size="11" />
     </button>
-    <blockquote class="hlc-quote">{{ highlight.quote }}</blockquote>
+    <blockquote class="hlc-quote" :class="{ expanded }">{{ highlight.quote }}</blockquote>
+    <button
+      v-if="isLongQuote"
+      type="button"
+      class="hlc-expand-btn"
+      :aria-expanded="expanded"
+      :aria-label="expanded ? t('common.close') : t('library.preview')"
+      :title="expanded ? t('common.close') : t('library.preview')"
+      @click.stop="expanded = !expanded"
+    >
+      <Icon name="chevron-down" :size="11" :class="{ rotated: expanded }" />
+    </button>
     <p v-if="highlight.note.trim()" class="hlc-note">{{ highlight.note }}</p>
     <div class="hlc-meta">
-      <span v-if="!hideArticle" class="hlc-article">{{ highlight.bookTitle }}</span>
+      <button
+        v-if="!hideArticle"
+        type="button"
+        class="hlc-article hlc-article-btn"
+        :title="highlight.bookTitle"
+        @click.stop="emit('filter-book', highlight.bookTitle)"
+      >
+        {{ highlight.bookTitle }}
+      </button>
+      <span
+        v-if="highlight.chapterTitle"
+        class="hlc-chapter"
+        :title="highlight.chapterTitle"
+      >
+        {{ highlight.chapterTitle }}
+      </span>
       <time class="hlc-time">{{ when }}</time>
+      <button
+        v-if="!selecting"
+        type="button"
+        class="hlc-card-btn"
+        :title="t('cards.quoteTitle')"
+        :aria-label="t('cards.quoteTitle')"
+        @click.stop="emit('card', highlight)"
+      >
+        <Icon name="text" :size="11" />
+      </button>
+      <button
+        v-if="!selecting"
+        type="button"
+        class="hlc-ai-btn"
+        :title="t('highlights.askAi')"
+        :aria-label="t('highlights.askAi')"
+        @click.stop="emit('ask-ai', highlight)"
+      >
+        <Icon name="sparkle" :size="11" />
+      </button>
+      <button
+        v-if="!selecting"
+        type="button"
+        class="hlc-copy-btn"
+        :class="{ copied }"
+        :title="copied ? t('highlights.quoteCopied') : t('highlights.copyQuote')"
+        :aria-label="t('highlights.copyQuote')"
+        @click="onCopyQuote"
+      >
+        <Icon :name="copied ? 'check' : 'copy'" :size="11" />
+      </button>
     </div>
-  </div>
+  </article>
 </template>
-
-<style scoped>
-/* ── Card shell ────────────────────────────────────────────────────────────
-   A flat hiread surface, indistinguishable from the app's other cards: --sheet
-   body, hairline border, lifted by --shadow-raise with the --card-glass top
-   edge. height:100% fills the <li> grid cell, so row-stretch (not a
-   min-height) equalizes rows — a short quote yields structured whitespace
-   between quote and bottom-pinned meta instead of a padded void. */
-.hl-card {
-  position: relative;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  background: var(--sheet);
-  border: 1px solid var(--hair);
-  /* A library can hold thousands of highlights; skip rendering cards the
-     viewport cannot see (they paint when scrolled to). */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 180px;
-  border-radius: 10px;
-  /* left = 14px gutter + 4px spine allowance, for a consistent optical gutter.
-     Row density follows the global density setting, like the sidebar. */
-  padding: calc(var(--row-py) - 2px) var(--list-px) calc(var(--row-py) - 3px) 18px;
-  box-shadow: var(--card-glass), var(--shadow-raise);
-  cursor: pointer;
-  outline: none;
-  user-select: none;
-  -webkit-user-select: none;
-  overflow: hidden; /* contain the spine bloom inside the 10px radius */
-  --glow-a: 40%;    /* spine-bloom strength; dark override at bottom of block */
-  /* One damped motion signature (ease-out, no overshoot — a dense grid must
-     not wobble under cursor sweeps); the shadow lags the lift by 60ms. */
-  transition:
-    border-color .16s ease,
-    transform .16s cubic-bezier(.2, .7, .3, 1),
-    box-shadow .22s cubic-bezier(.2, .7, .3, 1);
-}
-
-/* ── Spine: the single colour encoding, and the card's two vitality moments ─
-   One slim inset bar in the verbatim swatch colour — the same value as the
-   toolbar filter dots, so colour scanning matches the filter 1:1. The 12px
-   vertical insets lock it to the content rhythm (a deliberate mark, not a
-   clipped border); the faint ink ring crisps the pale yellow on white and
-   flips to a harmless light halo in dark. Never darken the swatch itself.
-   Moment 1 (static, chromatic): the spine casts a faint bloom of its own
-   colour into the card — max reach 17px, one short of the 18px text inset,
-   so the quote always sits on clean --sheet. Moment 2 is the stretch below. */
-.hl-card::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 12px;
-  bottom: 12px;
-  width: 4px; /* width + verbatim swatch are sacred: toolbar-dot pixel parity */
-  border-radius: 0 2px 2px 0;
-  background: var(--hl);
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--ink) 15%, transparent),
-    3px 0 12px -2px color-mix(in srgb, var(--hl) var(--glow-a), transparent);
-  transition:
-    top .16s cubic-bezier(.2, .7, .3, 1),
-    bottom .16s cubic-bezier(.2, .7, .3, 1);
-}
-/* Engagement: the data mark stretches 2px per end — structural motion, never
-   chromatic. Includes .active so J/K stepping breathes card-to-card. */
-.hl-card:hover::before,
-.hl-card.active::before,
-.hl-card:focus-visible::before {
-  top: 10px;
-  bottom: 10px;
-}
-
-/* ── Quote: the hero, first content element ── */
-.hlc-quote {
-  margin: 0;
-  padding: 0;
-  font-family: var(--ui); /* sans, never --serif */
-  font-size: 14px;
-  /* 500, not 450: CJK fallbacks snap 450→500 anyway; unifying stops embedded
-     Latin from rendering lighter mid-line. Don't fork per theme (PingFang
-     can't interpolate — the split would return). */
-  font-weight: 500;
-  line-height: 22px; /* integer line box; 1.571 leading clears dense CJK */
-  letter-spacing: -0.004em;
-  hanging-punctuation: first allow-end; /* 「『“ hang into the gutter — line 1 optically flush */
-  text-autospace: normal; /* quarter-em 汉字↔Latin gap; ignored harmlessly elsewhere */
-  color: var(--ink);
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-  text-wrap: pretty;
-  min-width: 0;
-  display: -webkit-box;
-  -webkit-line-clamp: 5; /* up from 4 — the 40px disc column is gone */
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  user-select: text;
-  -webkit-user-select: text;
-  cursor: text;
-}
-/* Selecting quote text shows the marker wash — ties the drag-copy gesture
-   (special-cased in onClick) back to the highlight colour. */
-.hlc-quote::selection { background: var(--hl-wash); }
-
-/* ── Note: annotation, hairline-anchored ───────────────────────────────────
-   The top hairline structurally attaches the note to its quote (their words
-   above the line, yours below) — the fix for the old floating italic debris.
-   Upright 12px: italic smalltext is illegible and warm-editorial-coded. */
-.hlc-note {
-  margin: 10px 0 0;
-  padding-top: 8px;
-  border-top: 1px solid var(--hair); /* the card's ONE internal hairline */
-  font-size: 12px;
-  font-style: normal;
-  line-height: 1.5;
-  color: var(--muted);
-  white-space: pre-wrap;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  user-select: text;
-  -webkit-user-select: text;
-  cursor: text;
-}
-
-/* ── Meta: mono instrument footer, bottom-pinned ── */
-.hlc-meta {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: auto;
-  padding-top: 12px;
-  font-family: var(--mono);
-  font-size: 10.5px; /* matches .hl-group-count just above the grid */
-  line-height: 14px; /* explicit box (was ~13.2px "normal") */
-  letter-spacing: 0.02em;
-  color: var(--muted-2);
-  /* no uppercase: article titles are content, often CJK */
-}
-.hlc-article {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-.hlc-time {
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-  margin-left: auto; /* keeps time right-aligned when grouped mode drops the title */
-}
-
-/* ── States ────────────────────────────────────────────────────────────────
-   Hover is a whisper (1px lift + border step). The keyboard-active/focus
-   ring is system state (accent), the spine is data (colour) — they coexist,
-   unlike the old design where active repainted the colour border away. */
-.hl-card:hover {
-  transform: translateY(-1px);
-  border-color: var(--hair-strong);
-  /* Keep the contact shadow UNDER the soft bloom — lifted but still attached,
-     not unmoored. Border stays neutral: colored borders are the accent
-     system-state's exclusive language; hover vitality is the spine stretch. */
-  box-shadow: var(--card-glass), var(--shadow-raise), var(--shadow-card);
-}
-/* ── Multi-select ──────────────────────────────────────────────────────────
-   The checkbox lives top-right, hidden until hover — or held visible on every
-   card while a selection is in progress (`selecting`) so the mode is legible.
-   A checked card takes the accent border WITHOUT the ring: ring = keyboard
-   cursor (one card), border = membership (many cards). Source order matters:
-   these sit after :hover (checked border survives hovering) and before
-   .active (the cursor's ring still wins on the card that has both). */
-.hlc-check {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 18px;
-  height: 18px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border-radius: 50%;
-  background: var(--sheet);
-  border: 1px solid var(--hair-strong);
-  color: #fff;
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity .16s ease, background .16s ease, border-color .16s ease;
-}
-.hl-card.checkable:hover .hlc-check,
-.hl-card.selecting .hlc-check,
-.hl-card.checked .hlc-check { opacity: 1; }
-.hlc-check:hover { border-color: var(--accent); }
-.hl-card.checked .hlc-check {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.hl-card.checked { border-color: var(--accent); }
-
-.hl-card.active,
-.hl-card:focus-visible {
-  border-color: var(--accent);
-  box-shadow:
-    var(--card-glass),
-    0 0 0 3px color-mix(in oklch, var(--accent) 22%, transparent),
-    var(--shadow-raise);
-}
-.hl-card.active:hover { transform: none; }
-
-/* Press: the card seats back into the panel — fast in (.07s while held),
-   damped out (durations revert on release). No scale: it would jitter text
-   under the cursor mid drag-select and blur the 1px hairline. */
-.hl-card:active {
-  transform: translateY(0);
-  box-shadow: var(--card-glass), var(--shadow-raise);
-  transition-duration: .07s;
-}
-/* Pressing the keyboard-selected card must not blink its accent ring away. */
-.hl-card.active:active,
-.hl-card:focus-visible:active {
-  box-shadow:
-    var(--card-glass),
-    0 0 0 3px color-mix(in oklch, var(--accent) 22%, transparent),
-    var(--shadow-raise);
-}
-
-/* ── Dark theme ────────────────────────────────────────────────────────────
-   Everything else routes through tokens that flip; these four are deliberate.
-   Order matters: the ring-parity rule is last so it also wins while pressed. */
-/* The 0.55-alpha wash lands mid-tone over the dark sheet and muddies --ink —
-   use the opaque swatch with near-black text: a literal highlighter stroke. */
-[data-theme="dark"] .hlc-quote::selection {
-  background: var(--hl);
-  color: #10161f;
-}
-/* Light swatches glow ~2x harder against the dark sheet — halve the bloom. */
-[data-theme="dark"] .hl-card {
-  --glow-a: 26%;
-}
-/* Dark hover cue: shadows are black-on-black here — the card signals
-   proximity by catching light: glass rim steps 0.12 → 0.20, same .22s track. */
-[data-theme="dark"] .hl-card:hover {
-  --card-glass: inset 0 1px 0 rgba(150, 175, 210, 0.20);
-}
-/* Ring parity: 22% accent over the dark floor reads fainter than in light;
-   30% restores equal weight without becoming a glow. */
-[data-theme="dark"] .hl-card.active,
-[data-theme="dark"] .hl-card:focus-visible {
-  box-shadow:
-    var(--card-glass),
-    0 0 0 3px color-mix(in oklch, var(--accent) 30%, transparent),
-    var(--shadow-raise);
-}
-</style>

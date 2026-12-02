@@ -3,6 +3,7 @@ package translate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -463,6 +464,19 @@ func TestConsumeSSESurfacesMidStreamError(t *testing.T) {
 	_, err := consumeSSE(strings.NewReader(body), providerOpenAI, nil)
 	if err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+type errorReader struct{ err error }
+
+func (r errorReader) Read([]byte) (int, error) { return 0, r.err }
+
+func TestConsumeSSESurfacesReadFailure(t *testing.T) {
+	body := `data: {"choices":[{"delta":{"content":"partial"}}]}` + "\n"
+	readErr := errors.New("connection reset")
+	reader := io.MultiReader(strings.NewReader(body), errorReader{err: readErr})
+	if _, err := consumeSSE(reader, providerOpenAI, nil); err == nil || !strings.Contains(err.Error(), readErr.Error()) {
+		t.Fatalf("expected read failure to surface, got %v", err)
 	}
 }
 

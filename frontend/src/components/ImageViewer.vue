@@ -3,7 +3,7 @@
 // cycles through every figure in the chapter via the on-screen arrows or the
 // ← / → keys; Escape, Space, or a still click on the backdrop closes it. Wheel
 // and pinch zoom the plate; a sideways wheel at 1:1 turns the plate the same
-// way a swipe does; a drag pans once it is larger than the stage.
+// way a swipe does; a drag pans once it is larger than the stage; R rotates 90°.
 //
 // The `.image-viewer` root class doubles as the "a modal is open" marker the
 // global shortcut handlers bail on (App.vue onKey, Reader's space/`t` keys),
@@ -39,18 +39,34 @@ const caption = computed(() => (props.alts?.[i.value] ?? "").trim());
 const vertical = computed(() => ui.readerOrientation === "vertical");
 
 const scale = ref(1);
+const rotation = ref(0);
 const tx = ref(0);
 const ty = ref(0);
 const dragging = ref(false);
 
 function resetView() {
   scale.value = 1;
+  rotation.value = 0;
   tx.value = 0;
   ty.value = 0;
   dragging.value = false;
 }
 
+function rotateRight() {
+  rotation.value = (rotation.value + 90) % 360;
+}
+
+function rotateLeft() {
+  rotation.value = (rotation.value + 270) % 360;
+}
+
 watch(i, resetView);
+watch(
+  () => props.srcs.length,
+  (len) => {
+    if (len > 0 && i.value >= len) i.value = len - 1;
+  },
+);
 
 const prev = () => {
   if (!many.value) return;
@@ -68,7 +84,10 @@ function clampScale(n: number) {
 function zoomBy(factor: number) {
   const nextScale = clampScale(scale.value * factor);
   if (nextScale === 1) {
-    resetView();
+    scale.value = 1;
+    tx.value = 0;
+    ty.value = 0;
+    dragging.value = false;
     return;
   }
   scale.value = nextScale;
@@ -202,6 +221,10 @@ function onKey(e: KeyboardEvent): void {
   else if (e.key === "End") i.value = Math.max(0, props.srcs.length - 1);
   else if (e.key === "+" || e.key === "=") zoomBy(1.2);
   else if (e.key === "-" || e.key === "_") zoomBy(1 / 1.2);
+  else if (e.key === "r" || e.key === "R") {
+    if (e.shiftKey) rotateLeft();
+    else rotateRight();
+  }
   else if (e.key === "0") resetView();
   else return;
   e.preventDefault();
@@ -216,7 +239,7 @@ onMounted(() => {
 onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
 
 const imgStyle = computed(() => ({
-  transform: `translate(${tx.value}px, ${ty.value}px) scale(${scale.value})`,
+  transform: `translate(${tx.value}px, ${ty.value}px) scale(${scale.value}) rotate(${rotation.value}deg)`,
 }));
 
 // A vertical (古籍) page puts the next column on the left; the CSS file is
@@ -240,19 +263,23 @@ const nextStyle = computed(() =>
     @click="onStageClick"
   >
     <button
+      type="button"
       class="iv-btn iv-close"
       :aria-label="t('reader.viewerClose')"
       :title="t('reader.viewerClose')"
+      aria-keyshortcuts="Escape"
       @click.stop="emit('close')"
     >
       <Icon name="x" :size="18" />
     </button>
 
     <button
+      type="button"
       v-if="many"
       class="iv-btn iv-prev"
       :style="prevStyle"
       :aria-label="t('reader.viewerPrev')"
+      aria-keyshortcuts="ArrowLeft"
       @click.stop="prev()"
     >
       <Icon name="chevron-right" :size="22" />
@@ -274,7 +301,7 @@ const nextStyle = computed(() =>
         class="iv-img"
         :class="{ 'is-zoomed': scale > 1, 'is-dragging': dragging }"
         :src="srcs[i]"
-        :alt="caption"
+        :alt="caption || t('reader.viewerTitle')"
         :style="imgStyle"
         draggable="false"
         @click.stop
@@ -282,18 +309,66 @@ const nextStyle = computed(() =>
     </div>
 
     <button
+      type="button"
       v-if="many"
       class="iv-btn iv-next"
       :style="nextStyle"
       :aria-label="t('reader.viewerNext')"
+      aria-keyshortcuts="ArrowRight"
       @click.stop="next()"
     >
       <Icon name="chevron-right" :size="22" />
     </button>
 
-    <div v-if="many || caption" class="iv-meta" @click.stop>
+    <div class="iv-meta" @click.stop>
       <span v-if="caption" class="iv-caption">{{ caption }}</span>
-      <span v-if="many" class="iv-counter">{{ i + 1 }} / {{ srcs.length }}</span>
+      <span v-if="many" class="iv-counter" aria-live="polite">{{ i + 1 }} / {{ srcs.length }}</span>
+      <div class="iv-zoom-bar">
+        <button
+          type="button"
+          class="iv-zoom-btn"
+          :disabled="scale <= 1"
+          :title="t('reader.zoomOut')"
+          :aria-label="t('reader.zoomOut')"
+          aria-keyshortcuts="-"
+          @click="zoomBy(1 / 1.2)"
+        >
+          −
+        </button>
+        <button
+          type="button"
+          class="iv-zoom-pct"
+          :disabled="scale <= 1 && rotation === 0"
+          :title="t('reader.resetZoom')"
+          :aria-label="t('reader.resetZoom')"
+          aria-keyshortcuts="0"
+          aria-live="polite"
+          @click="resetView"
+        >
+          {{ Math.round(scale * 100) }}%<template v-if="rotation !== 0"> · {{ rotation }}°</template>
+        </button>
+        <button
+          type="button"
+          class="iv-zoom-btn"
+          :disabled="scale >= 8"
+          :title="t('reader.zoomIn')"
+          :aria-label="t('reader.zoomIn')"
+          aria-keyshortcuts="+"
+          @click="zoomBy(1.2)"
+        >
+          +
+        </button>
+        <button
+          type="button"
+          class="iv-zoom-btn iv-rotate-btn"
+          :title="t('reader.viewerRotateHint')"
+          :aria-label="t('reader.viewerRotate')"
+          aria-keyshortcuts="r"
+          @click="rotateRight"
+        >
+          <Icon name="refresh" :size="12" />
+        </button>
+      </div>
     </div>
   </div>
 </template>

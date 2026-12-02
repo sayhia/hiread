@@ -17,24 +17,30 @@ const pendingDeleteIds = new Set<number>();
 // Click on a card emits `open-highlight`; App.vue's listener opens the
 // reader and stashes the highlight id in ui.pendingHighlightId.
 
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useQuery, useQueryClient } from "@tanstack/vue-query";
-import { Browser } from "@wailsio/runtime";
 import * as api from "../api";
+import { useUi } from "../stores/ui";
 import { reportError, toast, withUndo } from "../stores/toasts";
-import { useDismiss } from "../composables/useDismiss";
 import { useFocusTrap } from "../composables/useFocusTrap";
-import { clampToViewport } from "../lib/viewport";
+import { useEscapeKey } from "../composables/useEscapeKey";
+import { useHighlightMultiSelect } from "../composables/useHighlightMultiSelect";
+import { anchorFromEvent, clampToViewport } from "../lib/viewport";
 import { HIGHLIGHT_COLORS } from "../lib/highlightColors";
-import { filterRange, weekStart } from "../lib/highlightBuckets";
+import { filterRange, resolveHighlightRange, type RangeKey } from "../lib/highlightBuckets";
 import type { HighlightWithContext } from "../types";
 import HighlightCard from "./HighlightCard.vue";
 import HighlightReviewList from "./HighlightReviewList.vue";
+import HighlightsBentoStrip from "./highlights/HighlightsBentoStrip.vue";
+import HighlightRangePopover from "./highlights/HighlightRangePopover.vue";
 import ContextMenu, { type MenuEntry } from "./ContextMenu.vue";
+import QuoteCardModal from "./QuoteCardModal.vue";
 import Icon from "./Icon.vue";
+import { copyText as copyToClipboard } from "../lib/clipboard";
 
 const { t, locale } = useI18n();
+const ui = useUi();
 
 const emit = defineEmits<{
   (e: "open-highlight", payload: { highlightId: number; bookId: number; chapterIndex: number }): void;
@@ -51,6 +57,7 @@ const emit = defineEmits<{
 // the moment you picked anything else inside it.
 type PaneTab = "browse" | "review";
 const activeTab = ref<PaneTab>("browse");
+const cardHighlight = ref<HighlightWithContext | null>(null);
 
 const search = ref("");
 const debounced = ref("");
@@ -69,10 +76,7 @@ watch(search, (v) => {
 
 onBeforeUnmount(() => {
   if (searchTimer !== undefined) window.clearTimeout(searchTimer);
-  window.removeEventListener("keydown", onNoteKey, true);
 });
-
-onMounted(() => window.addEventListener("keydown", onNoteKey, true));
 
 const groupByArticle = ref(false);
 
@@ -101,11 +105,17 @@ const list = useQuery({
 });
 
 const allRows = computed<HighlightWithContext[]>(() => list.data.value ?? []);
-const rows = computed<HighlightWithContext[]>(() =>
-  colorFilter.value === null
+const annotatedOnly = ref(false);
+const annotatedCount = computed(() => allRows.value.filter((h) => h.note.trim().length > 0).length);
+const rows = computed<HighlightWithContext[]>(() => {
+  let out = colorFilter.value === null
     ? allRows.value
-    : allRows.value.filter((h) => h.color === colorFilter.value),
-);
+    : allRows.value.filter((h) => h.color === colorFilter.value);
+  if (annotatedOnly.value) {
+    out = out.filter((h) => h.note.trim().length > 0);
+  }
+  return out;
+});
 // Per-color counts for the filter dots — drives the small numbers next to
 // each swatch and the disabled state when a colour has no highlights.
 const colorCounts = computed<Record<string, number>>(() => {
@@ -117,56 +127,40 @@ const colorCounts = computed<Record<string, number>>(() => {
   return out;
 });
 
+function toggleColorFilter(colorKey: string): void {
+  colorFilter.value = colorFilter.value === colorKey ? null : colorKey;
+}
+
+function toggleAnnotatedFilter(): void {
+  annotatedOnly.value = !annotatedOnly.value;
+}
+
+function toggleBookSearch(bookTitle: string): void {
+  search.value = search.value.trim() === bookTitle ? "" : bookTitle;
+}
+
 // ── Time-range filter (Browse toolbar dropdown) ─────────────────────────
 // Was previously a whole separate "This Week" tab with its own 4 chips;
 // folded in here so it composes with the search/color filter above instead
 // of living in a page whose own name ("This Week") stopped matching its
 // content the moment you picked "Last week" inside it.
-type RangeKey = "all" | "thisWeek" | "lastWeek" | "thisMonth" | "custom";
 const activeRange = ref<RangeKey>("all");
 const customFrom = ref(""); // "YYYY-MM-DD", <input type="date">'s native format
 const customTo = ref("");
 const customApplied = ref<{ from: string; to: string } | null>(null);
 
-const rangeInstants = computed<{ from: string; to: string } | null>(() => {
-  const now = new Date();
-  if (activeRange.value === "all") return null;
-  if (activeRange.value === "thisWeek") {
-    const start = weekStart(locale.value, now);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 7);
-    return { from: start.toISOString(), to: end.toISOString() };
-  }
-  if (activeRange.value === "lastWeek") {
-    const thisStart = weekStart(locale.value, now);
-    const start = new Date(thisStart);
-    start.setDate(start.getDate() - 7);
-    return { from: start.toISOString(), to: thisStart.toISOString() };
-  }
-  if (activeRange.value === "thisMonth") {
-    const start = new Date(now.getFullYear(), now.getMonth(), 1);
-    const end = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-    return { from: start.toISOString(), to: end.toISOString() };
-  }
-  // custom — customApplied.to is the user's inclusive end date; the actual
-  // filter boundary is midnight of the NEXT day, matching filterRange's
-  // [from, to) contract (see lib/highlightBuckets.ts's filterRange doc).
-  if (customApplied.value) {
-    const toExclusive = new Date(`${customApplied.value.to}T00:00:00`);
-    toExclusive.setDate(toExclusive.getDate() + 1);
-    return {
-      from: new Date(`${customApplied.value.from}T00:00:00`).toISOString(),
-      to: toExclusive.toISOString(),
-    };
-  }
-  return null; // "custom" selected but not applied yet — no filter
-});
+const sortOrder = ref<"newest" | "oldest">("newest");
 
-const rangeFiltered = computed<HighlightWithContext[]>(() =>
-  rangeInstants.value === null
-    ? rows.value
-    : filterRange(rows.value, rangeInstants.value.from, rangeInstants.value.to),
+const rangeInstants = computed<{ from: string; to: string } | null>(() =>
+  resolveHighlightRange(activeRange.value, locale.value, customApplied.value),
 );
+
+const rangeFiltered = computed<HighlightWithContext[]>(() => {
+  const base = rangeInstants.value === null
+    ? rows.value
+    : filterRange(rows.value, rangeInstants.value.from, rangeInstants.value.to);
+  return sortOrder.value === "oldest" ? [...base].reverse() : base;
+});
 
 const rangeLabel = computed(() => {
   if (activeRange.value === "all") return t("highlights.rangeFilter.all");
@@ -209,28 +203,15 @@ function openRangeMenu(): void {
   };
 }
 
-// Custom-range date popover — ported from the old HighlightDigestList.vue
-// tab body 1:1 (same TagPicker.vue-style floating-popover pattern: fixed
-// position, clamped into the viewport, teleported to <body>, dismissed via
-// useDismiss). Anchored at the same coordinates the range dropdown opened
-// at, so it appears to "replace" the dropdown in place.
-const customPopoverRef = ref<HTMLDivElement>();
+// Custom-range date popover (HighlightRangePopover.vue)
 const showCustomPopover = ref(false);
 const customPopoverPos = ref({ left: 0, top: 0 });
 function openCustomPopover(x: number, y: number): void {
   customPopoverPos.value = clampToViewport({ x, y, width: 236, height: 140 });
   showCustomPopover.value = true;
 }
-function closeCustomPopover(): void {
-  showCustomPopover.value = false;
-}
-useDismiss(customPopoverRef, closeCustomPopover);
-const customValid = computed(() => {
-  if (!customFrom.value || !customTo.value) return false;
-  return customFrom.value <= customTo.value;
-});
 function applyCustomRange(): void {
-  if (!customValid.value) return;
+  if (!customFrom.value || !customTo.value || customFrom.value > customTo.value) return;
   customApplied.value = { from: customFrom.value, to: customTo.value };
   activeRange.value = "custom";
   showCustomPopover.value = false;
@@ -281,6 +262,21 @@ const flatVisible = computed<HighlightWithContext[]>(() => {
   // both shapes so a single index works for both renderings.
   return rangeFiltered.value;
 });
+
+function pickRandomHighlight(): void {
+  const visible = flatVisible.value;
+  if (visible.length === 0) return;
+  const pool = visible.length > 1 ? visible.filter((h) => h.id !== selectedId.value) : visible;
+  const chosen = pool[Math.floor(Math.random() * pool.length)];
+  if (!chosen) return;
+  selectedId.value = chosen.id;
+  toast.show(t("highlights.randomPicked", { title: chosen.bookTitle }));
+  queueMicrotask(() => {
+    document
+      .querySelector<HTMLElement>(`[data-hl-row="${chosen.id}"]`)
+      ?.scrollIntoView?.({ block: "center" });
+  });
+}
 
 function move(delta: number | "home" | "end"): void {
   const list = flatVisible.value;
@@ -374,51 +370,14 @@ watch(debounced, () => { selectedId.value = null; clearChecks(); });
 watch(colorFilter, () => { selectedId.value = null; clearChecks(); });
 watch(activeRange, () => { selectedId.value = null; clearChecks(); });
 
-// ── Multi-select (batch delete) ──────────────────────────────────────────
-// Gmail-style: the hover checkbox on any card starts a selection; while one
-// is in progress every checkbox stays visible, plain card clicks toggle
-// membership, shift-click extends over the visible range, Esc / the action
-// bar's ✕ clears. `checked` is replaced (never mutated) so computeds react.
-const checked = ref<Set<number>>(new Set());
-const isSelecting = computed(() => checked.value.size > 0);
-// Anchor for shift-click ranges — the last card whose checkbox was toggled.
-let lastToggledId: number | null = null;
-
-// Accepts mouse or keyboard events — only .shiftKey is read (range sweep).
-function toggleCheck(h: HighlightWithContext, ev: MouseEvent | KeyboardEvent): void {
-  const next = new Set(checked.value);
-  if (ev.shiftKey && lastToggledId != null && lastToggledId !== h.id) {
-    const list = flatVisible.value;
-    const a = list.findIndex((x) => x.id === lastToggledId);
-    const b = list.findIndex((x) => x.id === h.id);
-    if (a >= 0 && b >= 0) {
-      // Sweep: extend the anchor's current state across the range —
-      // shift-clicking from a checked anchor checks the run, from an
-      // unchecked anchor unchecks it.
-      const on = next.has(lastToggledId);
-      for (let i = Math.min(a, b); i <= Math.max(a, b); i++) {
-        if (on) next.add(list[i].id);
-        else next.delete(list[i].id);
-      }
-      checked.value = next;
-      lastToggledId = h.id;
-      return;
-    }
-  }
-  if (next.has(h.id)) next.delete(h.id);
-  else next.add(h.id);
-  checked.value = next;
-  // An emptied set exits selection mode — drop the anchor with it, or the
-  // next shift-click would sweep "uncheck" from a stale anchor and no-op.
-  lastToggledId = next.size === 0 ? null : h.id;
-}
-function selectAllVisible(): void {
-  checked.value = new Set(rangeFiltered.value.map((h) => h.id));
-}
-function clearChecks(): void {
-  if (checked.value.size > 0) checked.value = new Set();
-  lastToggledId = null;
-}
+const {
+  checked,
+  isSelecting,
+  clearChecks,
+  pruneDeleted,
+  toggleCheck,
+  selectAllVisible,
+} = useHighlightMultiSelect(flatVisible);
 
 // ── Export ───────────────────────────────────────────────────────────────
 // What gets exported is what is on screen: the ticked cards if any are
@@ -460,8 +419,53 @@ const qc = useQueryClient();
 
 async function copyText(text: string, toastKey: string): Promise<void> {
   try {
-    await navigator.clipboard.writeText(text);
+    if (!(await copyToClipboard(text))) { throw new Error("copy"); }
     toast.show(t(toastKey));
+  } catch (e) {
+    reportError(e);
+  }
+}
+
+async function copySelected(): Promise<void> {
+  const list = exportRows.value;
+  if (list.length === 0) return;
+  const md = list
+    .map((h) => {
+      const quoteLines = h.quote
+        .split(/\r?\n/)
+        .map((line) => `> ${line}`)
+        .join("\n");
+      const note = h.note.trim() ? `\n\n${h.note.trim()}` : "";
+      return `${quoteLines}${note}\n\n— *${h.bookTitle}*`;
+    })
+    .join("\n\n---\n\n");
+  try {
+    if (!(await copyToClipboard(md))) { throw new Error("copy"); }
+    toast.show(t("highlights.selectedCopied", { count: list.length }));
+  } catch (e) {
+    reportError(e);
+  }
+}
+
+async function copyObsidianCallouts(): Promise<void> {
+  const list = exportRows.value;
+  if (list.length === 0) return;
+  const date = new Date().toISOString().slice(0, 10);
+  const frontmatter = `---\ntags: [reading-notes, hiread]\ncount: ${list.length}\nexported: ${date}\n---\n`;
+  const body = list
+    .map((h) => {
+      const quoteLines = h.quote
+        .split(/\r?\n/)
+        .map((line) => `> ${line}`)
+        .join("\n");
+      const meta = h.chapterTitle ? `${h.bookTitle} · ${h.chapterTitle}` : h.bookTitle;
+      const note = h.note.trim() ? `\n\n${h.note.trim()}` : "";
+      return `> [!quote] ${meta}\n${quoteLines}${note}`;
+    })
+    .join("\n\n");
+  try {
+    if (!(await copyToClipboard(`${frontmatter}\n${body}`))) { throw new Error("copy"); }
+    toast.show(t("highlights.obsidianCopied", { count: list.length }));
   } catch (e) {
     reportError(e);
   }
@@ -472,104 +476,44 @@ async function recolor(h: HighlightWithContext, color: string): Promise<void> {
   try {
     await api.setHighlightColor(h.id, color);
     await qc.invalidateQueries({ queryKey: ["highlights"] });
+    await qc.invalidateQueries({ queryKey: ["book-highlights", h.bookId] });
   } catch (e) {
     reportError(e);
   }
 }
 
-// Delete with a 6s Undo window. The row vanishes from every cached list
-// immediately (optimistic apply) and its id is parked in pendingDeleteIds so
-// a mid-window refetch can't resurrect it; the real API call runs only after
-// the undo window expires. Undo simply un-parks the id and refetches — the
-// backend is untouched until commit, so the server itself is the snapshot
-// (positions come back exactly, and nothing clobbers concurrent updates).
-//
-// Pre-compute the next selection so the keyboard cursor advances to a
-// sibling row, the email-app behaviour. Computed against the current
-// visible list, not the post-apply list.
-function removeHighlight(h: HighlightWithContext): void {
-  let nextId: number | null = null;
-  if (selectedId.value === h.id) {
-    const list = flatVisible.value;
-    const i = list.findIndex((x) => x.id === h.id);
-    if (i >= 0) {
-      const sib = list[i + 1] ?? list[i - 1];
-      nextId = sib?.id ?? null;
-    }
-  }
-
-  withUndo({
-    text: t("highlights.deleted"),
-    apply: () => {
-      pendingDeleteIds.add(h.id);
-      qc.setQueriesData<HighlightWithContext[]>({ queryKey: ["highlights", "list"] }, (old) =>
-        old?.filter((x) => x.id !== h.id),
-      );
-      if (selectedId.value === h.id) selectedId.value = nextId;
-      // Prune the multi-select too, or the action bar keeps counting a card
-      // that no longer exists (and "delete selected" would over-report).
-      if (checked.value.has(h.id)) {
-        const next = new Set(checked.value);
-        next.delete(h.id);
-        checked.value = next;
-        if (next.size === 0) lastToggledId = null;
-      }
-    },
-    commit: () => {
-      api
-        .deleteHighlight(h.id)
-        .catch(reportError)
-        // Resync from backend truth whether the delete succeeded or failed —
-        // on failure the optimistic removal must not keep lying. (Note this
-        // reaches only vue-query consumers; the in-article HighlightLayer
-        // manages its own state and reloads per article on open.)
-        .finally(() => {
-          pendingDeleteIds.delete(h.id);
-          qc.invalidateQueries({ queryKey: ["highlights"] });
-          qc.invalidateQueries({ queryKey: ["libraryCounts"] });
-        });
-    },
-    revert: () => {
-      pendingDeleteIds.delete(h.id);
-      qc.invalidateQueries({ queryKey: ["highlights"] });
-      qc.invalidateQueries({ queryKey: ["libraryCounts"] });
-    },
-  });
-}
-
-// Batch variant of removeHighlight: same optimistic-apply / undo-window /
-// commit shape, but batched. Three deliberate differences from a naive port:
-// the removal is applied to EVERY cached list key (not just the active search
-// term, or clearing the search mid-window would "resurrect" the rows); the
-// ids sit in pendingDeleteIds so any refetch during the window re-filters
-// them (see the queryFn); and revert simply drops the pending marks and
-// refetches — the backend is untouched until commit, so the server is the
-// snapshot, and restoring from it can't clobber concurrent cache updates
-// (e.g. a recolor) the way a saved full-array snapshot would.
-function removeChecked(): void {
-  const ids = new Set(checked.value);
+/** Shared optimistic delete with 6s undo window for single and batch removals. */
+function deleteWithUndo(
+  ids: Set<number>,
+  toastText: string,
+  commitFn: () => Promise<unknown>,
+  nextSelectedId: number | null = null,
+  bookIdToInvalidate?: number,
+): void {
   if (ids.size === 0) return;
   withUndo({
-    text: t("highlights.deletedCount", { count: ids.size }),
+    text: toastText,
     apply: () => {
       for (const id of ids) pendingDeleteIds.add(id);
       qc.setQueriesData<HighlightWithContext[]>({ queryKey: ["highlights", "list"] }, (old) =>
         old?.filter((x) => !ids.has(x.id)),
       );
-      if (selectedId.value != null && ids.has(selectedId.value)) selectedId.value = null;
-      clearChecks();
+      if (selectedId.value != null && ids.has(selectedId.value)) {
+        selectedId.value = nextSelectedId;
+      }
+      pruneDeleted(ids);
     },
     commit: () => {
-      api
-        .deleteHighlights([...ids])
+      commitFn()
         .catch(reportError)
-        // Resync from backend truth whether the delete succeeded or failed —
-        // on failure the optimistic removal must not keep lying. (Note this
-        // reaches only vue-query consumers; the in-article HighlightLayer
-        // manages its own state and reloads per article on open.)
         .finally(() => {
           for (const id of ids) pendingDeleteIds.delete(id);
           qc.invalidateQueries({ queryKey: ["highlights"] });
+          if (bookIdToInvalidate != null) {
+            qc.invalidateQueries({ queryKey: ["book-highlights", bookIdToInvalidate] });
+          } else {
+            qc.invalidateQueries({ queryKey: ["book-highlights"] });
+          }
           qc.invalidateQueries({ queryKey: ["libraryCounts"] });
         });
     },
@@ -581,16 +525,38 @@ function removeChecked(): void {
   });
 }
 
+function removeHighlight(h: HighlightWithContext): void {
+  let nextId: number | null = null;
+  if (selectedId.value === h.id) {
+    const list = flatVisible.value;
+    const i = list.findIndex((x) => x.id === h.id);
+    if (i >= 0) {
+      nextId = (list[i + 1] ?? list[i - 1])?.id ?? null;
+    }
+  }
+  deleteWithUndo(
+    new Set([h.id]),
+    t("highlights.deleted"),
+    () => api.deleteHighlight(h.id),
+    nextId,
+    h.bookId,
+  );
+}
+
+function removeChecked(): void {
+  const ids = new Set(checked.value);
+  if (ids.size === 0) return;
+  deleteWithUndo(
+    ids,
+    t("highlights.deletedCount", { count: ids.size }),
+    () => api.deleteHighlights([...ids]),
+  );
+}
+
 const editingNote = ref<{ id: number; text: string } | null>(null);
 const noteDialogRef = ref<HTMLDivElement>();
 useFocusTrap(noteDialogRef, computed(() => editingNote.value != null));
-
-function onNoteKey(e: KeyboardEvent): void {
-  if (e.key !== "Escape" || !editingNote.value) return;
-  e.preventDefault();
-  e.stopPropagation();
-  editingNote.value = null;
-}
+useEscapeKey(() => (editingNote.value = null), () => editingNote.value != null);
 
 watch(editingNote, (cur) => {
   if (!cur) return;
@@ -605,6 +571,7 @@ function saveNote() {
     .then(() => {
       editingNote.value = null;
       qc.invalidateQueries({ queryKey: ["highlights"] });
+      qc.invalidateQueries({ queryKey: ["book-highlights"] });
     })
     .catch(reportError);
 }
@@ -643,6 +610,11 @@ function onMenu(h: HighlightWithContext, ev: MouseEvent): void {
       : []),
     { separator: true },
     {
+      icon: "sparkle",
+      label: t("highlights.askAi"),
+      onClick: () => ui.requestAi(t("highlights.askAiPrompt", { quote: h.quote }), "ask", h.bookId),
+    },
+    {
       icon: "text",
       label: t("highlights.editTitle"),
       onClick: () => (editingNote.value = { id: h.id, text: h.note }),
@@ -661,7 +633,7 @@ function onMenu(h: HighlightWithContext, ev: MouseEvent): void {
       onClick: () => removeHighlight(h),
     },
   ];
-  menu.value = { x: ev.clientX, y: ev.clientY, items };
+  menu.value = { ...anchorFromEvent(ev), items };
 }
 </script>
 
@@ -674,31 +646,33 @@ function onMenu(h: HighlightWithContext, ev: MouseEvent): void {
     @keydown="onKeyDown"
   >
     <header class="list-header">
-      <h1 class="list-title" id="hl-pane-title">
-        {{ t("highlights.title") }}
-        <span class="count">{{ activeTab === "browse" ? rangeFiltered.length : allRows.length }}</span>
-      </h1>
-      <div class="hl-tabs" role="tablist" :aria-label="t('highlights.title')">
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="activeTab === 'browse'"
-          :class="['hl-tab', { active: activeTab === 'browse' }]"
-          @click="activeTab = 'browse'"
-        >
-          {{ t("highlights.tabs.browse") }}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="activeTab === 'review'"
-          :class="['hl-tab', { active: activeTab === 'review' }]"
-          @click="activeTab = 'review'"
-        >
-          {{ t("highlights.tabs.review") }}
-        </button>
+      <div class="hl-header-top">
+        <h1 class="list-title" id="hl-pane-title">
+          {{ t("highlights.title") }}
+          <span class="count">{{ activeTab === "browse" ? rangeFiltered.length : allRows.length }}</span>
+        </h1>
+        <div class="hl-tabs" role="tablist" :aria-label="t('highlights.title')">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'browse'"
+            :class="['hl-tab', { active: activeTab === 'browse' }]"
+            @click="activeTab = 'browse'"
+          >
+            {{ t("highlights.tabs.browse") }}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'review'"
+            :class="['hl-tab', { active: activeTab === 'review' }]"
+            @click="activeTab = 'review'"
+          >
+            {{ t("highlights.tabs.review") }}
+          </button>
+        </div>
       </div>
-      <div v-if="activeTab === 'browse'" class="list-meta">
+      <div v-if="activeTab === 'browse'" class="list-meta hl-list-meta">
         <button
           type="button"
           :class="`list-meta-btn ${groupByArticle ? 'on' : ''}`"
@@ -708,6 +682,16 @@ function onMenu(h: HighlightWithContext, ev: MouseEvent): void {
         >
           <Icon name="list" :size="12" />
           {{ t("highlights.groupByArticle") }}
+        </button>
+        <button
+          type="button"
+          :class="`list-meta-btn ${sortOrder === 'oldest' ? 'on' : ''}`"
+          :aria-pressed="sortOrder === 'oldest'"
+          @click="sortOrder = sortOrder === 'newest' ? 'oldest' : 'newest'"
+          :title="sortOrder === 'newest' ? t('highlights.sortOldest') : t('highlights.sortNewest')"
+        >
+          <Icon name="sort" :size="12" />
+          {{ sortOrder === 'newest' ? t('highlights.sortNewest') : t('highlights.sortOldest') }}
         </button>
         <!-- Color filter: 5 dots, click to filter to that colour, click again to clear.
              Disabled when no highlight uses that colour. -->
@@ -725,6 +709,28 @@ function onMenu(h: HighlightWithContext, ev: MouseEvent): void {
             @click="colorFilter = colorFilter === c.key ? null : c.key"
           />
         </div>
+        <button
+          type="button"
+          :class="`list-meta-btn hl-annotated-btn ${annotatedOnly ? 'on' : ''}`"
+          :disabled="annotatedCount === 0 && !annotatedOnly"
+          :aria-pressed="annotatedOnly"
+          :title="t('highlights.filterAnnotated')"
+          @click="toggleAnnotatedFilter"
+        >
+          <Icon name="text" :size="12" />
+          {{ t("highlights.annotatedOnly") }}
+          <span v-if="annotatedCount > 0" class="hl-btn-badge">{{ annotatedCount }}</span>
+        </button>
+        <button
+          type="button"
+          class="list-meta-btn hl-random-btn"
+          :disabled="rangeFiltered.length === 0"
+          :title="t('highlights.randomPick')"
+          @click="pickRandomHighlight"
+        >
+          <Icon name="sparkle" :size="12" />
+          {{ t("highlights.randomPick") }}
+        </button>
         <!-- Time-range filter: single dropdown trigger (was 4 separate chips
              on their own "This Week" tab) — see openRangeMenu(). -->
         <button
@@ -761,6 +767,26 @@ function onMenu(h: HighlightWithContext, ev: MouseEvent): void {
         <button
           type="button"
           class="list-meta-btn"
+          :disabled="exportRows.length === 0"
+          @click="copySelected"
+          :title="t('highlights.copySelected')"
+        >
+          <Icon name="copy" :size="12" />
+          {{ t("highlights.copySelected") }}
+        </button>
+        <button
+          type="button"
+          class="list-meta-btn hl-obsidian-btn"
+          :disabled="exportRows.length === 0"
+          @click="copyObsidianCallouts"
+          :title="t('highlights.copyObsidian')"
+        >
+          <Icon name="text" :size="12" />
+          {{ t("highlights.copyObsidian") }}
+        </button>
+        <button
+          type="button"
+          class="list-meta-btn"
           :disabled="exporting || exportRows.length === 0"
           @click="exportAll"
           :title="t('highlights.exportCount', { count: exportRows.length })"
@@ -779,42 +805,38 @@ function onMenu(h: HighlightWithContext, ev: MouseEvent): void {
       :on-close="() => (rangeMenu = null)"
     />
 
-    <Teleport to="body">
-      <Transition name="hl-digest-custom">
-        <div
-          v-if="showCustomPopover"
-          ref="customPopoverRef"
-          class="hl-digest-popover"
-          :style="{ left: customPopoverPos.left + 'px', top: customPopoverPos.top + 'px' }"
-        >
-          <div class="hl-digest-popover-row">
-            <span class="hl-digest-popover-label">{{ t("highlights.rangeFilter.customFrom") }}</span>
-            <input type="date" v-model="customFrom" />
-          </div>
-          <div class="hl-digest-popover-row">
-            <span class="hl-digest-popover-label">{{ t("highlights.rangeFilter.customTo") }}</span>
-            <input type="date" v-model="customTo" />
-          </div>
-          <button
-            type="button"
-            class="s-btn primary hl-digest-popover-apply"
-            :disabled="!customValid"
-            @click="applyCustomRange"
-          >
-            {{ t("highlights.rangeFilter.apply") }}
-          </button>
-        </div>
-      </Transition>
-    </Teleport>
+    <HighlightRangePopover
+      :visible="showCustomPopover"
+      :pos="customPopoverPos"
+      v-model:from="customFrom"
+      v-model:to="customTo"
+      @apply="applyCustomRange"
+      @close="showCustomPopover = false"
+    />
 
     <HighlightReviewList
       v-if="activeTab === 'review'"
       :all-rows="allRows"
       @select="onSelect"
       @menu="onMenu"
+      @ask-ai="(h) => ui.requestAi(t('highlights.askAiPrompt', { quote: h.quote }), 'ask', h.bookId)"
+      @card="cardHighlight = $event"
     />
 
     <div v-else class="list-scroll">
+      <!-- Bento Telemetry Strip (Scrolltide UI Screens inspiration) -->
+      <HighlightsBentoStrip
+        v-if="!list.isPending.value && !list.isError.value"
+        :rows="allRows"
+        :color-counts="colorCounts"
+        :color-filter="colorFilter"
+        :annotated-only="annotatedOnly"
+        :active-search="search"
+        @toggle-color="toggleColorFilter"
+        @toggle-annotated="toggleAnnotatedFilter"
+        @filter-book="toggleBookSearch"
+      />
+
       <!-- Loading: subtle skeleton cards (mirrors ArticleList's sk-art rows). -->
       <div v-if="list.isPending.value">
         <div v-for="i in 5" :key="i" class="hl-skeleton">
@@ -843,15 +865,36 @@ function onMenu(h: HighlightWithContext, ev: MouseEvent): void {
         </button>
       </div>
 
-      <!-- Empty (no highlights yet, nothing filtered): mark glyph + headline + hint. -->
+      <!-- Empty (no highlights yet, nothing filtered): mark glyph + headline + hint + CTA. -->
       <div
-        v-else-if="rangeFiltered.length === 0 && debounced === '' && activeRange === 'all' && colorFilter === null"
-        class="empty"
-        style="height: 260px"
+        v-else-if="rangeFiltered.length === 0 && debounced === '' && activeRange === 'all' && colorFilter === null && !annotatedOnly"
+        class="empty hl-empty-state"
       >
         <div class="glyph"><Icon name="highlighter" :size="22" /></div>
         <div class="hl-empty-title">{{ t("highlights.empty") }}</div>
         <div class="hl-empty-hint">{{ t("highlights.emptyHint") }}</div>
+        <button
+          type="button"
+          class="empty-retry primary"
+          @click="ui.select({ kind: 'all' }, t('smart.all'))"
+        >
+          <Icon name="books" :size="13" />
+          {{ t("highlights.goToLibrary") }}
+        </button>
+      </div>
+
+      <!-- Empty (annotated-only filter excludes everything). -->
+      <div
+        v-else-if="rangeFiltered.length === 0 && annotatedOnly"
+        class="empty"
+        style="height: 260px"
+      >
+        <div class="glyph"><Icon name="text" :size="22" /></div>
+        <div>{{ t("highlights.annotatedEmpty") }}</div>
+        <button type="button" class="empty-retry" @click="annotatedOnly = false">
+          <Icon name="x" :size="12" />
+          {{ t("highlights.clearAnnotated") }}
+        </button>
       </div>
 
       <!-- Empty (no search match): smaller, with a clear-search button. -->
@@ -908,6 +951,9 @@ function onMenu(h: HighlightWithContext, ev: MouseEvent): void {
             @select="onSelect"
             @menu="onMenu"
             @toggle="toggleCheck"
+            @filter-book="toggleBookSearch"
+            @ask-ai="(hl) => ui.requestAi(t('highlights.askAiPrompt', { quote: hl.quote }), 'ask', hl.bookId)"
+            @card="cardHighlight = $event"
           />
         </li>
       </ul>
@@ -932,6 +978,8 @@ function onMenu(h: HighlightWithContext, ev: MouseEvent): void {
                 @select="onSelect"
                 @menu="onMenu"
                 @toggle="toggleCheck"
+                @ask-ai="(hl) => ui.requestAi(t('highlights.askAiPrompt', { quote: hl.quote }), 'ask', hl.bookId)"
+                @card="cardHighlight = $event"
               />
             </li>
           </ul>
@@ -951,6 +999,10 @@ function onMenu(h: HighlightWithContext, ev: MouseEvent): void {
         <span class="hlsel-count">{{ t("highlights.selectedCount", { count: checked.size }) }}</span>
         <button type="button" class="s-btn" @click="selectAllVisible">
           {{ t("highlights.selectAll") }}
+        </button>
+        <button type="button" class="s-btn" @click="copySelected">
+          <Icon name="copy" :size="12" />
+          {{ t("highlights.copySelected") }}
         </button>
         <button type="button" class="s-btn hlsel-del" @click="removeChecked">
           <Icon name="trash" :size="12" />
@@ -976,225 +1028,39 @@ function onMenu(h: HighlightWithContext, ev: MouseEvent): void {
       :on-close="() => (menu = null)"
     />
 
-    <div v-if="editingNote" class="modal-backdrop" @click.self="editingNote = null">
-      <div
-        ref="noteDialogRef"
-        class="modal"
-        role="dialog"
-        aria-modal="true"
-        :aria-label="t('highlights.editTitle')"
-        @click.stop
-      >
-        <h2>{{ t("highlights.editTitle") }}</h2>
-        <textarea
-          class="hl-note-input"
-          v-model="editingNote.text"
-          :placeholder="t('highlights.notePlaceholder')"
-          rows="5"
-        />
-        <div class="modal-actions">
-          <button class="s-btn" @click="editingNote = null">{{ t("common.cancel") }}</button>
-          <button class="s-btn primary" @click="saveNote">{{ t("common.save") }}</button>
+    <Teleport to="body">
+      <div v-if="editingNote" class="modal-backdrop" @click.self="editingNote = null">
+        <div
+          ref="noteDialogRef"
+          class="modal"
+          role="dialog"
+          aria-modal="true"
+          :aria-label="t('highlights.editTitle')"
+          @click.stop
+        >
+          <h2>{{ t("highlights.editTitle") }}</h2>
+          <textarea
+            class="hl-note-input"
+            v-model="editingNote.text"
+            :placeholder="t('highlights.notePlaceholder')"
+            :aria-label="t('highlights.notePlaceholder')"
+            rows="5"
+          />
+          <div class="modal-actions">
+            <button type="button" class="s-btn" @click="editingNote = null">{{ t("common.cancel") }}</button>
+            <button type="button" class="s-btn primary" @click="saveNote">{{ t("common.save") }}</button>
+          </div>
         </div>
       </div>
-    </div>
+    </Teleport>
+
+    <QuoteCardModal
+      v-if="cardHighlight"
+      :quote="cardHighlight.quote"
+      :note="cardHighlight.note"
+      :book-title="cardHighlight.bookTitle"
+      :chapter-title="cardHighlight.chapterTitle"
+      @close="cardHighlight = null"
+    />
   </section>
 </template>
-
-<style scoped>
-.hl-pane { min-width: 0; position: relative; /* anchors the multi-select bar */ }
-.hl-pane:focus { outline: none; }
-.hl-pane:focus-visible { outline: none; }
-
-/* ── Multi-select action bar ── */
-.hlsel-bar {
-  position: absolute;
-  bottom: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 8px 8px 14px;
-  background: var(--panel-2);
-  border: 1px solid var(--hair-strong);
-  border-radius: 12px;
-  box-shadow: var(--shadow-pop);
-  z-index: 10;
-}
-.hlsel-count {
-  font-size: 12.5px;
-  color: var(--ink-2);
-  font-variant-numeric: tabular-nums;
-}
-.hlsel-del {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--danger);
-  border-color: var(--danger-line);
-}
-.hlsel-del:hover { background: var(--danger-soft); }
-.hlsel-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-.hlsel-close:hover { color: var(--ink); background: var(--hover); }
-.hlsel-pop-enter-active,
-.hlsel-pop-leave-active { transition: opacity .16s ease, transform .16s cubic-bezier(.2, .7, .3, 1); }
-.hlsel-pop-enter-from,
-.hlsel-pop-leave-to { opacity: 0; transform: translateX(-50%) translateY(8px); }
-
-.hl-tabs {
-  display: flex;
-  gap: 18px;
-  margin-top: 12px;
-  border-bottom: 1px solid var(--hair);
-}
-.hl-tab {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 1px 9px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--muted);
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  transition: color .12s;
-}
-.hl-tab:hover { color: var(--ink-2); }
-.hl-tab::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--accent);
-  opacity: 0;
-  transform: scaleX(0.6);
-  transition: opacity .12s, transform .12s;
-}
-.hl-tab.active { color: var(--ink); font-weight: 600; }
-.hl-tab.active::after { opacity: 1; transform: scaleX(1); }
-
-/* Custom-range picker — a floating popover anchored under the time-range
-   dropdown button (TagPicker.vue's pattern: position:fixed, clamped into
-   the viewport by the script, teleported to <body> so it isn't clipped by
-   this pane's own overflow ancestors). Ported 1:1 from the old
-   HighlightDigestList.vue tab body, which used the identical layout. */
-.hl-digest-popover {
-  position: fixed;
-  z-index: 300;
-  width: 236px;
-  background: var(--paper);
-  border: 1px solid var(--hair-strong);
-  border-radius: 10px;
-  box-shadow: var(--shadow-pop);
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.hl-digest-popover-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-/* Fixed label column so both date inputs line up on the same left edge,
-   instead of space-between stretching a gap between a short label and a
-   right-pinned input. */
-.hl-digest-popover-label {
-  flex: 0 0 34px;
-  font-size: 12.5px;
-  color: var(--muted);
-}
-.hl-digest-popover-row input[type="date"] {
-  flex: 1;
-  font: inherit;
-  font-size: 12.5px;
-  color: var(--ink);
-  background: var(--panel-2);
-  border: 1px solid var(--hair);
-  border-radius: 6px;
-  padding: 5px 8px;
-  transition: border-color 0.12s;
-}
-.hl-digest-popover-row input[type="date"]:focus-visible {
-  outline: none;
-  border-color: color-mix(in oklch, var(--accent) 50%, var(--hair-strong));
-}
-.hl-digest-popover-apply {
-  margin-top: 2px;
-  justify-content: center;
-  width: 100%;
-}
-.hl-digest-popover-apply:disabled { opacity: 0.45; cursor: not-allowed; }
-
-.hl-digest-custom-enter-active,
-.hl-digest-custom-leave-active { transition: opacity 0.14s ease, transform 0.14s ease; }
-.hl-digest-custom-enter-from,
-.hl-digest-custom-leave-to { opacity: 0; transform: translateY(-6px) scale(0.98); }
-
-.list-meta-btn[disabled] { opacity: 0.45; cursor: not-allowed; }
-.list-meta-btn[disabled]:hover { background: transparent; color: var(--muted); }
-
-/* Color filter dots — five compact circles tinted with each highlight
-   palette colour. Active dot grows a thin accent ring; disabled dots
-   (no highlights of that colour) fade. */
-.hl-color-filter {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 4px;
-  border-left: 1px solid var(--hair);
-  margin-left: 2px;
-  height: 22px;
-}
-.hl-color-dot {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 0;
-  padding: 0;
-  background: var(--dot);
-  cursor: pointer;
-  position: relative;
-  opacity: 0.7;
-  transition: opacity .12s, transform .12s, box-shadow .12s;
-}
-.hl-color-dot:hover { opacity: 1; transform: scale(1.08); }
-.hl-color-dot.on {
-  opacity: 1;
-  box-shadow: 0 0 0 2px var(--panel-2), 0 0 0 3.5px var(--accent);
-}
-.hl-color-dot[disabled] {
-  opacity: 0.2;
-  cursor: not-allowed;
-}
-.hl-color-dot[disabled]:hover { transform: none; }
-
-/* Skeleton (loading): matches ArticleList's sk-art bars but row-shaped. */
-.hl-skeleton {
-  padding: var(--row-py) var(--list-px);
-  border-bottom: 1px solid var(--hair);
-}
-.sk-bar {
-  height: 13px;
-  border-radius: 4px;
-  background: linear-gradient(90deg, var(--hover) 25%, var(--selected) 50%, var(--hover) 75%);
-  background-size: 200% 100%;
-  animation: sk 1.3s ease infinite;
-}
-</style>

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -25,6 +26,10 @@ import (
 // publisher stylesheets — absolute pixel sizes, hard-coded near-black on white —
 // fight it. Images, which carry meaning, are kept.
 func parseEPUB(data []byte) (*Book, error) {
+	return parseEPUBWithLimit(data, maxEPUBTotalBytes)
+}
+
+func parseEPUBWithLimit(data []byte, total int64) (*Book, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, fmt.Errorf("epub: not a readable zip: %w", err)
@@ -33,12 +38,13 @@ func parseEPUB(data []byte) (*Book, error) {
 	for _, f := range zr.File {
 		files[path.Clean(f.Name)] = f
 	}
+	archive := newEPUBArchiveWithLimit(files, total)
 
-	opfPath, err := epubRootfile(files)
+	opfPath, err := epubRootfile(archive)
 	if err != nil {
 		return nil, err
 	}
-	opfRaw, err := readZip(files, opfPath)
+	opfRaw, err := archive.read(opfPath)
 	if err != nil {
 		return nil, fmt.Errorf("epub: read %s: %w", opfPath, err)
 	}
@@ -66,15 +72,24 @@ func parseEPUB(data []byte) (*Book, error) {
 		if !strings.HasPrefix(it.MediaType, "image/") {
 			continue
 		}
-		raw, err := readZip(files, it.resolved)
-		if err != nil || len(raw) == 0 {
+		raw, err := archive.read(it.resolved)
+		if err != nil {
+			if errors.Is(err, errEPUBTotalBytes) {
+				return nil, err
+			}
+			continue
+		}
+		if len(raw) == 0 {
 			continue
 		}
 		b.Resources = append(b.Resources, Resource{Path: it.resolved, Mime: it.MediaType, Data: raw})
 		haveRes[it.resolved] = true
 	}
 
-	titles := epubTOC(files, &pkg, byID, base)
+	titles, err := epubTOC(archive, &pkg, byID, base)
+	if err != nil {
+		return nil, err
+	}
 
 	for _, ref := range pkg.Spine.Refs {
 		// linear="no" marks front matter the reader may skip — cover pages,
@@ -86,8 +101,11 @@ func parseEPUB(data []byte) (*Book, error) {
 		if !ok || !isEPUBDocument(it.MediaType) {
 			continue
 		}
-		raw, err := readZip(files, it.resolved)
+		raw, err := archive.read(it.resolved)
 		if err != nil {
+			if errors.Is(err, errEPUBTotalBytes) {
+				return nil, err
+			}
 			continue
 		}
 		html, heading, err := epubChapterHTML(raw, it.resolved, haveRes)
@@ -116,7 +134,10 @@ func parseEPUB(data []byte) (*Book, error) {
 		return nil, fmt.Errorf("epub: no readable chapters in spine")
 	}
 
-	b.Cover = epubCover(files, &pkg, byID, base, b.Resources)
+	b.Cover, err = epubCover(archive, &pkg, byID, base, b.Resources)
+	if err != nil {
+		return nil, err
+	}
 	return b, nil
 }
 
@@ -170,8 +191,8 @@ type opfItem struct {
 // epubRootfile returns the OPF path named by META-INF/container.xml, falling
 // back to any .opf in the archive for the (non-conforming but common) books
 // that ship a broken container.
-func epubRootfile(files map[string]*zip.File) (string, error) {
-	if raw, err := readZip(files, "META-INF/container.xml"); err == nil {
+func epubRootfile(archive *epubArchive) (string, error) {
+	if raw, err := archive.read("META-INF/container.xml"); err == nil {
 		var c struct {
 			Rootfiles []struct {
 				FullPath string `xml:"full-path,attr"`
@@ -179,13 +200,15 @@ func epubRootfile(files map[string]*zip.File) (string, error) {
 		}
 		if xml.Unmarshal(raw, &c) == nil {
 			for _, rf := range c.Rootfiles {
-				if p := path.Clean(rf.FullPath); p != "." && files[p] != nil {
+				if p := path.Clean(rf.FullPath); p != "." && archive.files[p] != nil {
 					return p, nil
 				}
 			}
 		}
+	} else if errors.Is(err, errEPUBTotalBytes) {
+		return "", err
 	}
-	for name := range files {
+	for name := range archive.files {
 		if strings.HasSuffix(strings.ToLower(name), ".opf") {
 			return name, nil
 		}
@@ -228,20 +251,23 @@ type tocEntry struct {
 // the EPUB 3 navigation document if the manifest declares one and the EPUB 2
 // NCX otherwise. Entries pointing into the middle of a document (href#fragment)
 // title that whole document if nothing else does.
-func epubTOC(files map[string]*zip.File, pkg *opfPackage, byID map[string]opfItem, base string) map[string]tocEntry {
+func epubTOC(archive *epubArchive, pkg *opfPackage, byID map[string]opfItem, base string) (map[string]tocEntry, error) {
 	out := map[string]tocEntry{}
 
 	for _, it := range byID {
 		if !strings.Contains(it.Properties, "nav") {
 			continue
 		}
-		raw, err := readZip(files, it.resolved)
+		raw, err := archive.read(it.resolved)
 		if err != nil {
+			if errors.Is(err, errEPUBTotalBytes) {
+				return nil, err
+			}
 			continue
 		}
 		parseNavDoc(raw, path.Dir(it.resolved), out)
 		if len(out) > 0 {
-			return out
+			return out, nil
 		}
 	}
 
@@ -257,11 +283,13 @@ func epubTOC(files map[string]*zip.File, pkg *opfPackage, byID map[string]opfIte
 		}
 	}
 	if ncxPath != "" {
-		if raw, err := readZip(files, ncxPath); err == nil {
+		if raw, err := archive.read(ncxPath); err == nil {
 			parseNCX(raw, path.Dir(ncxPath), out)
+		} else if errors.Is(err, errEPUBTotalBytes) {
+			return nil, err
 		}
 	}
-	return out
+	return out, nil
 }
 
 // parseNavDoc reads an EPUB 3 nav document's toc nav into out.
@@ -414,7 +442,7 @@ func epubChapterHTML(raw []byte, selfPath string, haveRes map[string]bool) (html
 // manifest property, the EPUB 2 <meta name="cover"> id reference, the guide's
 // cover page (whose image is the cover), and finally a manifest image whose
 // name says "cover".
-func epubCover(files map[string]*zip.File, pkg *opfPackage, byID map[string]opfItem, base string, res []Resource) *Resource {
+func epubCover(archive *epubArchive, pkg *opfPackage, byID map[string]opfItem, base string, res []Resource) (*Resource, error) {
 	find := func(p string) *Resource {
 		for i := range res {
 			if res[i].Path == p {
@@ -427,7 +455,7 @@ func epubCover(files map[string]*zip.File, pkg *opfPackage, byID map[string]opfI
 	for _, it := range byID {
 		if strings.Contains(it.Properties, "cover-image") {
 			if r := find(it.resolved); r != nil {
-				return r
+				return r, nil
 			}
 		}
 	}
@@ -435,7 +463,7 @@ func epubCover(files map[string]*zip.File, pkg *opfPackage, byID map[string]opfI
 		if strings.EqualFold(meta.Name, "cover") && meta.Content != "" {
 			if it, ok := byID[meta.Content]; ok {
 				if r := find(it.resolved); r != nil {
-					return r
+					return r, nil
 				}
 			}
 		}
@@ -446,27 +474,29 @@ func epubCover(files map[string]*zip.File, pkg *opfPackage, byID map[string]opfI
 		}
 		p := resolveHref(base, ref.Href)
 		if r := find(p); r != nil {
-			return r
+			return r, nil
 		}
 		// The guide usually points at an XHTML wrapper; the cover is its image.
-		if raw, err := readZip(files, p); err == nil {
+		if raw, err := archive.read(p); err == nil {
 			if doc, err := goquery.NewDocumentFromReader(bytes.NewReader(raw)); err == nil {
 				src, ok := doc.Find("img").First().Attr("src")
 				if !ok {
 					src, _ = doc.Find("image").First().Attr("xlink:href")
 				}
 				if r := find(resolveHref(path.Dir(p), src)); r != nil {
-					return r
+					return r, nil
 				}
 			}
+		} else if errors.Is(err, errEPUBTotalBytes) {
+			return nil, err
 		}
 	}
 	for i := range res {
 		if strings.Contains(strings.ToLower(res[i].Path), "cover") {
-			return &res[i]
+			return &res[i], nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 func isEPUBDocument(mime string) bool {
@@ -477,20 +507,44 @@ func isEPUBDocument(mime string) bool {
 	return false
 }
 
-// readZip reads one archive member whole. EPUB hrefs are URL-escaped, so a
-// literal miss retries against the unescaped name (and vice versa) before
-// giving up.
-func readZip(files map[string]*zip.File, name string) ([]byte, error) {
-	f := files[path.Clean(name)]
+// maxEPUBEntryBytes caps any single uncompressed EPUB member (64 MiB), while
+// maxEPUBTotalBytes caps all decompression performed during one import. The
+// total matters because many individually small members can still form a bomb.
+const (
+	maxEPUBEntryBytes int64 = 64 << 20
+	maxEPUBTotalBytes int64 = 512 << 20
+)
+
+var errEPUBTotalBytes = errors.New("epub: total uncompressed size limit exceeded")
+
+type epubArchive struct {
+	files     map[string]*zip.File
+	total     int64
+	remaining int64
+}
+
+func newEPUBArchiveWithLimit(files map[string]*zip.File, total int64) *epubArchive {
+	return &epubArchive{files: files, total: total, remaining: total}
+}
+
+// read reads one archive member whole up to maxEPUBEntryBytes and charges it
+// against the import's total decompression budget. EPUB hrefs are URL-escaped,
+// so a literal miss retries against the unescaped name (and vice versa).
+func (a *epubArchive) read(name string) ([]byte, error) {
+	return a.readWithLimit(name, maxEPUBEntryBytes)
+}
+
+func (a *epubArchive) readWithLimit(name string, limit int64) ([]byte, error) {
+	f := a.files[path.Clean(name)]
 	if f == nil {
 		if un, err := url.PathUnescape(name); err == nil {
-			f = files[path.Clean(un)]
+			f = a.files[path.Clean(un)]
 		}
 	}
 	if f == nil {
 		// Some producers escape the archive entry rather than the href.
 		esc := (&url.URL{Path: name}).EscapedPath()
-		f = files[path.Clean(esc)]
+		f = a.files[path.Clean(esc)]
 	}
 	if f == nil {
 		return nil, fmt.Errorf("not found in archive: %s", name)
@@ -500,7 +554,23 @@ func readZip(files map[string]*zip.File, name string) ([]byte, error) {
 		return nil, err
 	}
 	defer rc.Close()
-	return io.ReadAll(rc)
+
+	readLimit := limit
+	if a.remaining < readLimit {
+		readLimit = a.remaining
+	}
+	raw, err := io.ReadAll(io.LimitReader(rc, readLimit+1))
+	if int64(len(raw)) > a.remaining {
+		return nil, fmt.Errorf("%w: %d bytes", errEPUBTotalBytes, a.total)
+	}
+	a.remaining -= int64(len(raw))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > limit {
+		return nil, fmt.Errorf("epub: entry %s exceeds %d byte limit", name, limit)
+	}
+	return raw, nil
 }
 
 // resolveHref resolves a possibly-escaped, possibly-relative href against dir

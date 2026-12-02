@@ -33,15 +33,23 @@ function usedBy(id: string): ("ui" | "reader")[] {
   return out;
 }
 
+const unusedCount = computed(
+  () => fonts.value.filter((f) => usedBy(f.id).length === 0).length,
+);
+
+function applyToReader(id: string) {
+  ui.setReaderFont(`downloaded:${id}`);
+}
+
 async function remove(id: string) {
   try {
     await api.deleteFont(id);
+    if (ui.uiFont === `downloaded:${id}`) ui.setUiFont("default");
+    if (ui.readerFont === `downloaded:${id}`) ui.setReaderFont("sans");
+    await refresh();
   } catch (e) {
     reportError(e);
   }
-  if (ui.uiFont === `downloaded:${id}`) ui.setUiFont("default");
-  if (ui.readerFont === `downloaded:${id}`) ui.setReaderFont("sans");
-  await refresh();
 }
 
 async function removeUnused() {
@@ -50,15 +58,17 @@ async function removeUnused() {
     toast.show(t("settings.fonts.noneUnused"));
     return;
   }
+  let removed = 0;
   for (const f of unused) {
     try {
       await api.deleteFont(f.id);
+      removed += 1;
     } catch (e) {
       reportError(e);
     }
   }
   await refresh();
-  toast.show(t("settings.fonts.removedUnused", { count: unused.length }));
+  if (removed > 0) toast.show(t("settings.fonts.removedUnused", { count: removed }));
 }
 </script>
 
@@ -69,7 +79,15 @@ async function removeUnused() {
     <template v-else>
       <div class="fs-head">
         <span class="fs-total">{{ fonts.length }} · {{ formatBytes(totalBytes) }}</span>
-        <button class="s-btn" @click="removeUnused">{{ t("settings.fonts.removeUnused") }}</button>
+        <button
+          type="button"
+          class="s-btn fs-remove-unused"
+          :disabled="unusedCount === 0"
+          @click="removeUnused"
+        >
+          {{ t("settings.fonts.removeUnused") }}
+          <span v-if="unusedCount > 0" class="fs-unused-badge">{{ unusedCount }}</span>
+        </button>
       </div>
       <div class="fs-list">
         <div v-for="f in fonts" :key="f.id" class="fs-item">
@@ -83,6 +101,16 @@ async function removeUnused() {
             {{ u === "ui" ? t("settings.fonts.uiFont") : t("settings.fonts.readerFont") }}
           </span>
           <button
+            v-if="!usedBy(f.id).includes('reader')"
+            type="button"
+            class="fs-apply-btn"
+            :title="t('settings.fonts.readerFont')"
+            @click="applyToReader(f.id)"
+          >
+            {{ t("settings.fonts.readerFont") }}
+          </button>
+          <button
+            type="button"
             class="fs-del"
             :title="t('common.delete')"
             :aria-label="t('common.delete')"
@@ -95,75 +123,3 @@ async function removeUnused() {
     </template>
   </div>
 </template>
-
-<style scoped>
-.fs-empty {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--muted);
-}
-.fs-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-.fs-total {
-  font-size: 13px;
-  color: var(--ink-2);
-}
-.fs-list {
-  border: 1px solid var(--hair);
-  border-radius: 10px;
-  overflow: hidden;
-}
-.fs-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 12px;
-}
-.fs-item + .fs-item {
-  border-top: 1px solid var(--hair);
-}
-.fs-meta {
-  flex: 1;
-  min-width: 0;
-}
-.fs-name {
-  display: block;
-  font-size: 13px;
-  color: var(--ink);
-}
-.fs-sub {
-  display: block;
-  margin-top: 1px;
-  font-size: 11px;
-  color: var(--muted);
-}
-.fs-badge {
-  flex: none;
-  font-size: 10.5px;
-  color: var(--accent-ink);
-  background: var(--accent-soft);
-  border-radius: 999px;
-  padding: 2px 8px;
-}
-.fs-del {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius, 8px);
-  color: var(--muted);
-  background: transparent;
-  border: 1px solid var(--hair);
-  cursor: pointer;
-}
-.fs-del:hover {
-  color: var(--accent);
-  border-color: var(--hair-strong);
-}
-</style>

@@ -49,6 +49,7 @@ export function useDismiss(
     onClose();
   };
   const onBlur = (e: FocusEvent) => {
+    if (!isOn()) return;
     const next = e.relatedTarget as Node | null;
     if (next && !elRef.value?.contains(next)) onClose();
   };

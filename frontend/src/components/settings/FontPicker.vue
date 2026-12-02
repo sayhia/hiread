@@ -5,7 +5,7 @@
 // and the backend auto-detects the family name; if it can't (woff2), it asks
 // for a name. A downloaded font selected here gets a delete button.
 
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import * as api from "../../api";
 import { useUi } from "../../stores/ui";
@@ -37,10 +37,15 @@ const ui = useUi();
 const ADD = "__add__"; // sentinel select value
 
 const value = computed(() => (props.axis === "ui" ? ui.uiFont : ui.readerFont));
+const defaultVal = computed(() => (props.axis === "ui" ? "default" : "sans"));
+const isNonDefault = computed(() => value.value !== defaultVal.value);
 const setValue = (v: string) => (props.axis === "ui" ? ui.setUiFont(v) : ui.setReaderFont(v));
 
 const forAxis = (a: string) => a === props.axis || a === "both";
 const installed = computed(() => ui.installedFonts.filter((f) => forAxis(f.axis)));
+const totalFontCount = computed(
+  () => (props.axis === "ui" ? 1 : 3) + SYSTEM_FONTS.length + installed.value.length,
+);
 
 const selectedDownloadId = computed(() =>
   value.value.startsWith("downloaded:") ? value.value.slice(11) : null,
@@ -63,6 +68,7 @@ const addUrl = ref("");
 const addName = ref("");
 const needName = ref(false);
 const progress = ref<number | null>(null);
+let activeDownload: api.StreamHandle | null = null;
 
 function onSelect(e: Event) {
   const v = (e.target as HTMLSelectElement).value;
@@ -95,10 +101,12 @@ async function addFont() {
   if (!url || progress.value != null) return;
   if (needName.value && !addName.value.trim()) return;
   progress.value = 0;
+  const handle = api.addCustomFont(url, needName.value ? addName.value.trim() : "", "both", (p) => {
+    progress.value = p.total > 0 ? Math.min(100, Math.round((p.received / p.total) * 100)) : 0;
+  });
+  activeDownload = handle;
   try {
-    await api.addCustomFont(url, needName.value ? addName.value.trim() : "", "both", (p) => {
-      progress.value = p.total > 0 ? Math.min(100, Math.round((p.received / p.total) * 100)) : 0;
-    });
+    await handle;
     await refreshInstalled();
     const f = ui.installedFonts.find((x) => x.source === url);
     if (f) setValue(`downloaded:${f.id}`);
@@ -108,6 +116,7 @@ async function addFont() {
     if ((e as { code?: string })?.code === "fontNeedsFamily") needName.value = true;
     else reportError(e);
   } finally {
+    if (activeDownload === handle) activeDownload = null;
     progress.value = null;
   }
 }
@@ -125,11 +134,17 @@ async function deleteSelected() {
   if (ui.readerFont === token) ui.setReaderFont("sans");
   await refreshInstalled();
 }
+
+onBeforeUnmount(() => {
+  activeDownload?.cancel();
+  activeDownload = null;
+});
 </script>
 
 <template>
   <SettingsRow :label="label" :desc="desc" v-slot="{ ariaLabel }">
     <div class="font-pick">
+      <span class="font-pick-count" aria-hidden="true">{{ totalFontCount }}</span>
       <select
         ref="selectRef"
         class="s-select"
@@ -156,6 +171,17 @@ async function deleteSelected() {
         </optgroup>
       </select>
       <button
+        v-if="isNonDefault"
+        type="button"
+        class="font-pick-reset"
+        :title="t('settings.reading.reset')"
+        :aria-label="t('settings.reading.reset')"
+        @click="setValue(defaultVal)"
+      >
+        <Icon name="refresh" :size="12" />
+      </button>
+      <button
+        type="button"
         v-if="canDelete"
         class="font-pick-del"
         :title="t('common.delete')"
@@ -172,6 +198,7 @@ async function deleteSelected() {
       class="s-input"
       v-model="addUrl"
       :placeholder="t('settings.fonts.urlPlaceholder')"
+      :aria-label="t('settings.fonts.urlPlaceholder')"
       @keydown.enter="addFont"
     />
     <input
@@ -179,12 +206,13 @@ async function deleteSelected() {
       class="s-input"
       v-model="addName"
       :placeholder="t('settings.fonts.familyPlaceholder')"
+      :aria-label="t('settings.fonts.familyPlaceholder')"
       @keydown.enter="addFont"
     />
     <p v-if="needName" class="font-add-hint">{{ t("settings.fonts.needName") }}</p>
     <div class="font-add-actions">
-      <button class="s-btn" @click="cancelAdd">{{ t("common.cancel") }}</button>
-      <button class="s-btn primary" :disabled="!addUrl.trim() || progress != null" @click="addFont">
+      <button type="button" class="s-btn" @click="cancelAdd">{{ t("common.cancel") }}</button>
+      <button type="button" class="s-btn primary" :disabled="!addUrl.trim() || progress != null" @click="addFont">
         {{ progress != null ? `${progress}%` : t("settings.fonts.add") }}
       </button>
     </div>
@@ -194,59 +222,3 @@ async function deleteSelected() {
     {{ axis === "ui" ? t("settings.fonts.previewUi") : t("settings.fonts.previewReader") }}
   </p>
 </template>
-
-<style scoped>
-.font-pick {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.font-pick .s-select {
-  flex: 1;
-  min-width: 0;
-}
-.font-pick-del {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  color: var(--muted);
-  background: transparent;
-  border: 1px solid var(--hair);
-  cursor: pointer;
-}
-.font-pick-del:hover {
-  color: var(--accent);
-  border-color: var(--hair-strong);
-}
-.font-add {
-  margin: 10px 0 4px;
-  padding: 12px;
-  border: 1px solid var(--hair);
-  border-radius: 10px;
-  background: var(--panel-2);
-}
-.font-add .s-input {
-  width: 100%;
-  margin-bottom: 8px;
-}
-.font-add-hint {
-  margin: 0 0 8px;
-  font-size: 11.5px;
-  color: var(--muted);
-}
-.font-add-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-.font-preview {
-  margin: 8px 0 18px;
-  font-size: 14px;
-  line-height: 1.5;
-  color: var(--ink-2);
-}
-</style>

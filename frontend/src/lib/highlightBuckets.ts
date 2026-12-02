@@ -109,3 +109,41 @@ export function weekStart(locale: string, now: Date = new Date()): Date {
   return d;
 }
 
+export type RangeKey = "all" | "thisWeek" | "lastWeek" | "thisMonth" | "custom";
+
+/** Compute half-open `[from, to)` ISO instants for a browse time-range filter.
+ *  When `range` is `"custom"`, `custom.to` is an inclusive YYYY-MM-DD end date
+ *  and the upper bound extends to local midnight of the following day. */
+export function resolveHighlightRange(
+  range: RangeKey,
+  locale: string,
+  custom: { from: string; to: string } | null,
+  now: Date = new Date(),
+): { from: string; to: string } | null {
+  if (range === "all") return null;
+  if (range === "thisWeek") {
+    const start = weekStart(locale, now);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 7);
+    return { from: start.toISOString(), to: end.toISOString() };
+  }
+  if (range === "lastWeek") {
+    const thisStart = weekStart(locale, now);
+    const start = new Date(thisStart);
+    start.setDate(start.getDate() - 7);
+    return { from: start.toISOString(), to: thisStart.toISOString() };
+  }
+  if (range === "thisMonth") {
+    const start = new Date(now.getFullYear(), now.getMonth(), 1);
+    const end = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    return { from: start.toISOString(), to: end.toISOString() };
+  }
+  if (!custom) return null;
+  const toExclusive = new Date(`${custom.to}T00:00:00`);
+  toExclusive.setDate(toExclusive.getDate() + 1);
+  return {
+    from: new Date(`${custom.from}T00:00:00`).toISOString(),
+    to: toExclusive.toISOString(),
+  };
+}
+

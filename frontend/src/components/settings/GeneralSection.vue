@@ -79,6 +79,7 @@ const ui = useUi();
           { value: 'favorite', label: t('smart.favorite') },
           { value: 'finished', label: t('smart.finished') },
           { value: 'highlights', label: t('smart.highlights') },
+          { value: 'stats', label: t('smart.stats') },
           { value: 'last', label: t('settings.general.startupLast') },
         ]"
         :aria-label="ariaLabel"

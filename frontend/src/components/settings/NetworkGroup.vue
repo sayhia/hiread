@@ -15,6 +15,7 @@ const { t } = useI18n();
 const proxy = ref("system");
 const customProxy = ref("");
 const timeoutSec = ref(30);
+const TIMEOUT_PRESETS = [15, 30, 60] as const;
 
 onMounted(() => {
   Promise.all([
@@ -33,7 +34,8 @@ onMounted(() => {
 });
 
 function saveProxy(mode: string, custom: string): void {
-  const value = mode === "custom" ? custom : mode;
+  const value = mode === "custom" ? custom.trim() : mode;
+  if (mode === "custom") customProxy.value = value;
   api
     .setSetting("net_proxy", value)
     .then(() => api.applyNetworkSettings())
@@ -50,7 +52,12 @@ function onTimeoutCommit(v: number): void {
   api
     .setSetting("net_timeout_sec", String(v))
     .then(() => api.applyNetworkSettings())
-    .catch(() => {});
+    .catch((e) => reportError(e));
+}
+
+function pickTimeoutPreset(v: number): void {
+  timeoutSec.value = v;
+  onTimeoutCommit(v);
 }
 </script>
 
@@ -81,19 +88,35 @@ function onTimeoutCommit(v: number): void {
         placeholder="http://host:port"
         :aria-label="ariaLabel"
         @blur="saveProxy('custom', customProxy)"
+        @keydown.enter="saveProxy('custom', customProxy)"
       />
     </SettingsRow>
     <SettingsRow :label="t('settings.advanced.timeout')" v-slot="{ ariaLabel }">
-      <SettingsSlider
-        :value="timeoutSec"
-        :min="5"
-        :max="120"
-        :step="5"
-        :unit="t('settings.advanced.secondsUnit')"
-        :aria-label="ariaLabel"
-        @change="timeoutSec = $event"
-        @commit="onTimeoutCommit"
-      />
+      <div class="s-net-timeout-wrap">
+        <SettingsSlider
+          :value="timeoutSec"
+          :min="5"
+          :max="120"
+          :step="5"
+          :unit="t('settings.advanced.secondsUnit')"
+          :aria-label="ariaLabel"
+          @change="timeoutSec = $event"
+          @commit="onTimeoutCommit"
+        />
+        <div class="s-net-presets" role="group" :aria-label="t('settings.advanced.timeout')">
+          <button
+            v-for="sec in TIMEOUT_PRESETS"
+            :key="sec"
+            type="button"
+            class="s-net-preset-btn"
+            :class="{ on: timeoutSec === sec }"
+            :aria-pressed="timeoutSec === sec"
+            @click="pickTimeoutPreset(sec)"
+          >
+            {{ sec }}{{ t("settings.advanced.secondsUnit") }}
+          </button>
+        </div>
+      </div>
     </SettingsRow>
   </div>
 </template>

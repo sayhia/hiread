@@ -21,14 +21,19 @@ export async function checkForUpdates(silent = false): Promise<void> {
   try {
     const info = await api.checkForUpdate();
     if (info.hasUpdate) {
+      const safeReleaseUrl =
+        typeof info.releaseUrl === "string"
+          ? info.releaseUrl.trim().replace(/[\u0000-\u001F\u007F\s]+/g, "")
+          : "";
+      const hasSafeReleaseUrl = /^https?:\/\//i.test(safeReleaseUrl);
       useToasts().push({
         text: t("update.available", { version: info.latest }),
         tone: "default",
         duration: 8000,
-        action: info.releaseUrl
+        action: hasSafeReleaseUrl
           ? {
               label: t("update.download"),
-              run: () => Browser.OpenURL(info.releaseUrl).catch(() => {}),
+              run: () => Browser.OpenURL(safeReleaseUrl).catch(() => {}),
             }
           : undefined,
       });

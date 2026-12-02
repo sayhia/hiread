@@ -1,0 +1,275 @@
+/* ===== hiread — moonlight on a page ===== */
+/* Chrome follows the moon-and-book mark: a cream sheet over a quiet night
+   floor, moonlight as the accent, not an instrument panel. Layout is
+   unchanged — rail + sidebar + library, the reader as a lifted sheet. */
+
+:root {
+  /* Drives the native UI (scrollbars, form controls, text selection) — macOS
+     draws the overlay scrollbar itself and only this picks its light/dark
+     variant. [data-theme="dark"] flips it below. */
+  color-scheme: light;
+
+  /* Light: Refined Warm Studio Stone — crisp canvas + quiet neutral hairlines */
+  --paper: #F5F4F0;                 /* studio floor */
+  --panel: #FAF9F6;                 /* dock & secondary surfaces */
+  --panel-2: #FFFFFF;               /* elevated pills + floating menus */
+  --reader: #EEEDE8;                /* reader pane floor */
+  --sheet: #FFFFFF;                 /* primary editorial canvas & cards */
+  --icon-well: #EFECE6;             /* subtle neutral icon tile */
+
+  --ink: #111318;
+  --ink-2: #383B44;
+  --muted: #6C707D;
+  --muted-2: #9CA0AB;
+  --hair: rgba(17, 19, 24, 0.07);
+  --hair-strong: rgba(17, 19, 24, 0.13);
+  --hover: rgba(17, 19, 24, 0.04);
+  --selected: rgba(17, 19, 24, 0.07);
+
+  /* accent — moonlight (driven at runtime by App.vue's ACCENTS map) */
+  --accent: oklch(0.54 0.14 252);
+  --accent-soft: oklch(0.95 0.024 250);
+  --accent-ink: oklch(0.44 0.12 252);
+  --accent-contrast: #ffffff;
+  /* second mark — cooler moonlight, fixed. Unread ticks and the scrub fill
+     stay distinct from azure without going electric cyan. */
+  --accent-2: oklch(0.62 0.08 230);
+
+  /* status — one red, one green, one amber; flipped per theme below */
+  --danger: oklch(0.52 0.17 28);
+  --danger-soft: oklch(0.95 0.03 28);
+  --danger-line: oklch(0.87 0.06 28);
+  --success: oklch(0.45 0.10 150);
+  --success-soft: oklch(0.93 0.045 150);
+  --warn: oklch(0.62 0.18 35);
+  /* a filled-danger button colour that holds white text in either theme */
+  --danger-solid: oklch(0.53 0.18 28);
+  /* the toast pill inverts per theme, so its alert icon must invert too */
+  --toast-alert: oklch(0.72 0.16 30);
+
+  /* Clean studio elevation — ultra-soft layered ambient + contact shadows */
+  --shadow-raise: 0 1px 2px rgba(17, 19, 24, 0.04), 0 1px 1px rgba(17, 19, 24, 0.02);
+  --shadow-pop: 0 18px 42px -8px rgba(17, 19, 24, 0.14), 0 4px 12px -2px rgba(17, 19, 24, 0.06);
+  --shadow-card: 0 10px 24px -10px rgba(17, 19, 24, 0.14), 0 2px 6px -1px rgba(17, 19, 24, 0.05);
+  --card-glass: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --shadow-modal: 0 28px 70px -10px rgba(17, 19, 24, 0.24), 0 0 0 1px rgba(17, 19, 24, 0.06);
+  --shadow-ring: 0 0 0 1px rgba(17, 19, 24, 0.07);
+  --shadow-book: 0 4px 8px -2px rgba(17, 19, 24, 0.10), 0 12px 28px -6px rgba(17, 19, 24, 0.16);
+  --shadow-book-hover: 0 8px 16px -2px rgba(17, 19, 24, 0.12), 0 22px 44px -8px rgba(17, 19, 24, 0.22);
+  --book-spine: linear-gradient(to right, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.10) 1.5%, rgba(17, 19, 24, 0.04) 3%, transparent 7%, rgba(17, 19, 24, 0.05) 97%, rgba(17, 19, 24, 0.14) 100%);
+  --accent-glow: 0 0 18px -2px color-mix(in oklch, var(--accent) 32%, transparent);
+  --focus-ring: 0 0 0 2px var(--sheet), 0 0 0 4px color-mix(in oklch, var(--accent) 78%, transparent);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* Night-sky veil — icon #070E1C, used by every modal/palette overlay. */
+  --veil: rgba(7, 14, 28, 0.46);
+
+  /* density */
+  --row-py: 14px;
+  --list-px: 18px;
+
+  /* type — bundled variable woff2 first (see main.tsx), then platform
+     fallbacks so a missing/blocked font doesn't drop to a system serif. */
+  --ui: 'Inter Tight Variable', 'Inter Tight', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', sans-serif;
+  --serif: 'Newsreader Variable', 'Newsreader', Georgia, 'Times New Roman', serif;
+  --mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'Cascadia Mono', 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace;
+
+  /* tech-leaning default: sans reading column (serif stays a user option).
+     Overridden at runtime by App.vue from READER_FONTS[readerFont]. */
+  --reader-font: var(--ui);
+
+  /* left nav is a two-part rail + panel; the reader takes the rest. */
+  --col-rail: 56px;
+  --col-sidebar: 232px;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  /* Dark: Obsidian Studio — deep slate-black canvas with luminous glass surfaces. */
+  --paper: #090B10;
+  --panel: #0F131B;
+  --panel-2: #171C28;
+  --reader: #0B0E14;
+  --sheet: #121620;
+  --icon-well: #252C3D;
+
+  --ink: #F4F4F5;
+  --ink-2: #D4D4D8;
+  --muted: #8E95A5;
+  --muted-2: #636A7B;
+  /* Hairlines do real work here — they make the stepped panes read as crisp
+     divisions rather than a soft blur, so they're a touch stronger. */
+  --hair: rgba(150, 175, 210, 0.10);
+  --hair-strong: rgba(150, 175, 210, 0.17);
+  --hover: rgba(150, 175, 210, 0.055);
+  --selected: rgba(150, 175, 210, 0.085);
+
+  /* The accent — moonlight (driven at runtime by App.vue's ACCENTS map).
+     It tints small marks: links, the active rail item, a tag, a focus ring. */
+  --accent: oklch(0.74 0.10 248);   /* ~#9bb6d8 moon */
+  /* The selected/active wash: a deep blue that lifts off the stepped surfaces
+     enough to register without flooding. */
+  --accent-soft: oklch(0.36 0.06 250);
+  --accent-ink: oklch(0.84 0.08 248);
+  --accent-contrast: #08101c;
+  /* second mark — cooler moonlight, fixed (unread ticks, scrub fill). */
+  --accent-2: oklch(0.78 0.08 220);
+
+  --danger: oklch(0.68 0.16 28);
+  --danger-soft: oklch(0.30 0.07 28);
+  --danger-line: oklch(0.42 0.09 28);
+  --success: oklch(0.72 0.12 150);
+  --success-soft: oklch(0.30 0.06 150);
+  --warn: oklch(0.70 0.16 40);
+  --toast-alert: oklch(0.50 0.17 28);
+
+  /* Quiet, cool elevation — deep blue-black, depth without joining the colour story. */
+  --shadow-raise: 0 1px 2px oklch(0.02 0.01 255 / 0.55);
+  --shadow-pop: 0 14px 38px oklch(0.01 0.01 255 / 0.62);
+  --shadow-card: 0 10px 28px -8px oklch(0 0 0 / 0.60);
+  --card-glass: inset 0 1px 0 rgba(150, 175, 210, 0.12);
+  --shadow-modal: 0 26px 64px oklch(0 0 0 / 0.70);
+  --shadow-ring: 0 0 0 1px oklch(0 0 0 / 0.35);
+  --shadow-book: 0 6px 14px -2px rgba(0, 0, 0, 0.55), 0 16px 36px -6px rgba(0, 0, 0, 0.75);
+  --shadow-book-hover: 0 10px 22px -2px rgba(0, 0, 0, 0.65), 0 24px 50px -8px rgba(0, 0, 0, 0.90);
+  --book-spine: linear-gradient(to right, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 1.5%, rgba(0, 0, 0, 0.25) 3%, transparent 7%, rgba(0, 0, 0, 0.35) 97%, rgba(0, 0, 0, 0.65) 100%);
+  --accent-glow: 0 0 22px -2px color-mix(in oklch, var(--accent) 38%, transparent);
+  --veil: rgba(4, 8, 16, 0.58);
+}
+
+/* Dark-shade overrides — only the surface colours change, keeping the warm
+   hue; ink, accents and borders stay as the base dark theme defines them.
+   "default" needs no block (it uses the values above). */
+[data-theme="dark"][data-dark-shade="dimmer"] {
+  --paper: #080D14;
+  --panel: #0B121C;
+  --panel-2: #121A26;
+  --reader: #0A1018;
+  --sheet: #151C28;
+}
+[data-theme="dark"][data-dark-shade="black"] {
+  /* True-black window for OLED — but the panes keep stepping up and the sheet
+     stays a cool lit surface, so it never collapses into flat grey-on-black. */
+  --paper: #000000;
+  --panel: #070A10;
+  --panel-2: #0C1118;
+  --reader: #06080C;
+  --sheet: #121820;
+}
+
+/* ── Dark theme: accent as a mark, not a fill ──────────────────────────────
+   At low lightness a full --accent-soft fill on a whole active row can read as
+   a heavy blue block. In dark the active row instead gets a neutral cool lift
+   (the thin accent bar that marks it is defined on the base `.sb-item.active`
+   rules, for both themes). Small uses of --accent-soft
+   (selection, focus rings, tag hover) are left alone. */
+[data-theme="dark"] .rail-brand-mark,
+[data-theme="dark"] .s-icon-pick-img,
+[data-theme="dark"] .s-about .about-mark {
+  background: var(--icon-well);
+}
+
+[data-theme="dark"] .sb-item.active {
+  background: rgba(150, 175, 210, 0.10);
+  color: var(--ink);
+}
+[data-theme="dark"] .sb-item.active .sb-count { color: var(--muted); }
+
+[data-density="compact"] { --row-py: 8px;  --list-px: 12px; }
+[data-density="cozy"]    { --row-py: 12px; --list-px: 16px; }
+[data-density="spacious"]{ --row-py: 18px; --list-px: 22px; }
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+/* Keep the document background on the themed paper colour so any strip a
+   resize exposes before `.window` repaints matches. NOTE: this alone does NOT
+   fix the macOS resize flash — the webview is opaque and hides this layer;
+   the real fix is setting the webview's native backing per theme on the host
+   side. A hardcoded dark value here flashed black in the light theme, so it
+   stays var(--paper). */
+html { background: var(--paper); }
+body {
+  background: var(--paper);
+  font-family: var(--ui);
+  -webkit-font-smoothing: antialiased;
+  color: var(--ink);
+  overflow: hidden;
+}
+
+button { font-family: inherit; }
+
+/* Rows that behave like buttons are buttons — a shelf in the sidebar, an entry
+ * in a context menu, the search field that opens the palette. Their classes
+ * describe a row, not a control, and set no background, border or width of
+ * their own; on a <button> that leaves the browser's own chrome showing
+ * through — a grey pill around every row, each shrunk to fit its own label.
+ *
+ * The reset sits here, ahead of those classes, so everything they do declare
+ * (their hover and active backgrounds, their type, the search field's border)
+ * still wins on cascade order. */
+.sb-item,
+.ctx-item,
+.sidebar-search,
+.toc-item,
+.toc-hit,
+.book-card {
+  appearance: none;
+  -webkit-appearance: none;
+  background: none;
+  border: 0;
+  width: 100%;
+  padding: 0;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  /* The list view's row hover tints the card itself; let it fade in. */
+  transition: background .12s, color .12s;
+}
+.book-card {
+  /* A big library renders hundreds of cards; skip painting the ones the
+     viewport cannot see — they paint when scrolled to. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+}
+
+/* Scrollbars — hidden everywhere. Scrolling itself is untouched: wheel,
+   trackpad, keyboard and programmatic scroll all still work; only the visible
+   bar + track are removed. WebKit (the Wails webview) needs the
+   ::-webkit-scrollbar reset; `scrollbar-width: none` covers other engines. */
+* {
+  scrollbar-width: none;
+}
+*::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+/* Scroll containment — reaching the end of any inner list must not chain the
+   momentum into the pane (or window rubber band) behind it. One registry for
+   every scroll surface in the app, same idea as the focus-ring list. */
+.sidebar-scroll,
+.list-scroll,
+.reader-scroll,
+.settings-scroll,
+.settings-body,
+.toc-scroll,
+.hl-list,
+.cp-list,
+.ctx-menu,
+.ai-asst-scroll,
+.tag-picker-list {
+  overscroll-behavior: contain;
+}
+.toc-scroll,
+.cp-list,
+.settings-scroll {
+  scrollbar-gutter: stable;
+}
+
+/* Text-entry consistency: the caret always carries the accent, and every
+   placeholder shares one quiet grey (individual surfaces may override —
+   the command palette keeps its brighter one). */
+input, textarea, [contenteditable] { caret-color: var(--accent); }
+input::placeholder, textarea::placeholder { color: var(--muted-2); }
+

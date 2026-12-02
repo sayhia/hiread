@@ -3,7 +3,7 @@
 // exercisable in node without a DOM.
 
 import { describe, it, expect } from "vitest";
-import { clampAxis, clampToViewport } from "./viewport";
+import { anchorFromEvent, clampAxis, clampToViewport } from "./viewport";
 
 describe("clampAxis", () => {
   it("leaves a coordinate that already fits untouched", () => {
@@ -130,5 +130,23 @@ describe("clampToViewport", () => {
         viewportHeight: 800,
       }),
     ).toEqual({ left: 100, top: 642 });
+  });
+});
+
+describe("anchorFromEvent", () => {
+  it("uses pointer coordinates when present", () => {
+    const ev = { clientX: 240, clientY: 180 } as unknown as MouseEvent;
+    expect(anchorFromEvent(ev)).toEqual({ x: 240, y: 180 });
+  });
+
+  it("falls back to element bottom-left rect for keyboard activation (0, 0)", () => {
+    const ev = {
+      clientX: 0,
+      clientY: 0,
+      currentTarget: {
+        getBoundingClientRect: () => ({ left: 120, bottom: 310 }),
+      },
+    } as unknown as MouseEvent;
+    expect(anchorFromEvent(ev, 6)).toEqual({ x: 120, y: 316 });
   });
 });

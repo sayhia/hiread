@@ -18,11 +18,18 @@ import type { StreamHandle } from "../api";
 import type { AiChatTurn, AiEvent, AiSource } from "../types";
 import { useUi } from "../stores/ui";
 import { useFocusTrap } from "../composables/useFocusTrap";
+import { useEscapeKey } from "../composables/useEscapeKey";
 import { reportError, toast } from "../stores/toasts";
 import { renderMarkdown } from "../lib/markdown";
 import Icon from "./Icon.vue";
+import { copyText } from "../lib/clipboard";
+import { downloadFile } from "../lib/download";
 
-const props = defineProps<{ initialMode?: "ask" | "chat"; bookId?: number | null }>();
+const props = defineProps<{
+  initialMode?: "ask" | "chat";
+  initialPrompt?: string;
+  bookId?: number | null;
+}>();
 const emit = defineEmits<{
   (e: "close"): void;
   (e: "open-settings", section?: string): void;
@@ -52,54 +59,6 @@ function clampInt(v: string | null, def: number, lo: number, hi: number): number
   return Math.min(hi, Math.max(lo, n));
 }
 
-// ── Digest: a single streaming task (accumulate deltas, track busy, classify
-// failures). A per-run sequence guards a stale run overwriting a newer one. ──
-interface StreamState {
-  text: string;
-  busy: boolean;
-  failed: boolean;
-  reason: FailReason;
-}
-function useStream() {
-  const state = reactive<StreamState>({ text: "", busy: false, failed: false, reason: "generic" });
-  let seq = 0;
-  function run(start: (onToken: (e: AiEvent) => void) => Promise<void>) {
-    const mine = ++seq;
-    state.text = "";
-    state.failed = false;
-    state.busy = true;
-    let sawError = false;
-    start((ev) => {
-      if (seq !== mine) return;
-      if (ev.type === "delta") state.text += ev.data;
-      else if (ev.type === "error") {
-        sawError = true;
-        state.reason = "generic";
-        state.failed = true;
-      }
-    })
-      .then(() => {
-        // A resolved-but-empty stream is surfaced as a failure so the user gets
-        // a retry instead of a blank panel.
-        if (seq === mine && !state.text && !sawError) {
-          state.reason = "generic";
-          state.failed = true;
-        }
-      })
-      .catch((e) => {
-        if (seq !== mine || sawError) return;
-        state.reason = reasonFromError(e);
-        state.failed = true;
-        // noKey renders its own guidance, so only the generic path also needs
-        // a toast.
-        if (state.reason === "generic") reportError(e);
-      })
-      .finally(() => {
-        if (seq === mine) state.busy = false;
-      });
-  }
-  return { state, run };
-}
 // ── Multi-turn conversation: Ask (RAG over the library) and Chat (plain) ──
 interface ConvTurn {
   question: string;
@@ -126,19 +85,48 @@ const question = ref("");
 // Suggested prompts for the Ask empty state (an i18n array). Book-scoped when a
 // book is open; library-wide otherwise. `rt` resolves each raw message so it
 // works whether tm returns strings or compiled messages.
-const askScoped = computed(() => props.bookId != null);
-const askPresets = computed<string[]>(() => {
-  const key = askScoped.value ? "ai.askSuggestions" : "ai.askSuggestionsLibrary";
+const scopeOverride = ref<"book" | "library">("book");
+watch(
+  () => props.bookId,
+  (id) => {
+    scopeOverride.value = id != null ? "book" : "library";
+  },
+);
+const effectiveBookId = computed<number | null>(() =>
+  props.bookId != null && scopeOverride.value === "book" ? props.bookId : null,
+);
+const askScoped = computed(() => effectiveBookId.value != null);
+function toggleAskScope() {
+  if (props.bookId == null) return;
+  scopeOverride.value = scopeOverride.value === "book" ? "library" : "book";
+}
+const activePresets = computed<string[]>(() => {
+  const key = mode.value === "chat"
+    ? "ai.chatSuggestions"
+    : askScoped.value
+      ? "ai.askSuggestions"
+      : "ai.askSuggestionsLibrary";
   const raw = tm(key) as unknown[];
   return Array.isArray(raw) ? raw.map((m) => rt(m as never)) : [];
 });
+const quickFollowUps = computed<string[]>(() => {
+  const raw = tm("ai.quickFollowUps") as unknown[];
+  return Array.isArray(raw) ? raw.map((m) => rt(m as never)) : [];
+});
+const quickTemplates = computed(() => [
+  { label: t("ai.templateTakeaways"), prompt: t("ai.templateTakeawaysPrompt") },
+  { label: t("ai.templateQuestions"), prompt: t("ai.templateQuestionsPrompt") },
+  { label: t("ai.templateActionPlan"), prompt: t("ai.templateActionPlanPrompt") },
+  { label: t("ai.templateConceptMap"), prompt: t("ai.templateConceptMapPrompt") },
+  { label: t("ai.templateCritique"), prompt: t("ai.templateCritiquePrompt") },
+]);
 
 // One multi-turn conversation, parameterized by the streaming call. Ask and Chat
 // each own an instance; the only difference is the call (Ask retrieves article
 // context and emits sources, Chat is plain), so the turn model is shared.
 type ConvCall = (question: string, history: AiChatTurn[], onToken: (e: AiEvent) => void) => StreamHandle;
 
-function useConversation(call: ConvCall) {
+function useConversation(call: ConvCall, onSettled?: () => void) {
   const turns = reactive<ConvTurn[]>([]);
   // The in-flight answer's handle, so Stop / close / reset cancel the backend
   // generation instead of leaving it running (and billing) in the dark.
@@ -203,6 +191,7 @@ function useConversation(call: ConvCall) {
       .finally(() => {
         turn.busy = false;
         if (handle === h) handle = null;
+        onSettled?.();
       });
   }
 
@@ -224,12 +213,79 @@ function useConversation(call: ConvCall) {
   function reset() {
     cancel();
     turns.splice(0, turns.length);
+    onSettled?.();
   }
   return { turns, busy, run, stop, retry, cancel, reset };
 }
 
-const ask = useConversation((q, history, onToken) => api.aiAsk(q, props.bookId ?? null, history, onToken));
-const chat = useConversation(api.aiChat);
+// ── persistence: the panel is v-if-mounted, so closing it used to lose the
+// whole conversation. Only settled, non-failed turns are stored, under a
+// versioned key so the shape can change without crashing on old data. ──
+const CONV_KEY = "hiread.ai.conversations.v1";
+const CONV_MAX_TURNS = 60;
+const CONV_MAX_BYTES = 1_000_000;
+
+interface StoredTurn {
+  q: string;
+  a: string;
+  s: AiSource[];
+}
+
+function readStored(mode: "chat" | "ask"): StoredTurn[] {
+  try {
+    const raw = localStorage.getItem(CONV_KEY);
+    if (!raw) return [];
+    const list = (JSON.parse(raw) as Record<string, unknown>)?.[mode];
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter(
+        (x): x is StoredTurn =>
+          !!x &&
+          typeof x === "object" &&
+          typeof (x as StoredTurn).q === "string" &&
+          typeof (x as StoredTurn).a === "string",
+      )
+      .slice(-CONV_MAX_TURNS);
+  } catch {
+    return [];
+  }
+}
+
+function serializeTurns(turns: ConvTurn[]): StoredTurn[] {
+  return turns
+    .filter((t) => !t.failed && !t.busy && t.answer.trim().length > 0)
+    .slice(-CONV_MAX_TURNS)
+    .map((t) => ({ q: t.question, a: t.answer, s: t.sources }));
+}
+
+function persist() {
+  try {
+    const json = JSON.stringify({ chat: serializeTurns(chat.turns), ask: serializeTurns(ask.turns) });
+    if (json.length > CONV_MAX_BYTES) return; // too large to be worth keeping
+    localStorage.setItem(CONV_KEY, json);
+  } catch {
+    /* storage full or unavailable — the in-memory conversation still works */
+  }
+}
+
+function hydrate(target: { turns: ConvTurn[] }, stored: StoredTurn[]) {
+  for (const st of stored) {
+    target.turns.push({
+      question: st.q,
+      answer: st.a,
+      html: renderMarkdown(st.a),
+      sources: Array.isArray(st.s) ? st.s : [],
+      sourcesExpanded: false,
+      busy: false,
+      failed: false,
+      reason: "generic",
+      cancelled: false,
+    });
+  }
+}
+
+const ask = useConversation((q, history, onToken) => api.aiAsk(q, effectiveBookId.value, history, onToken), persist);
+const chat = useConversation(api.aiChat, persist);
 function activeConv() {
   return mode.value === "chat" ? chat : ask;
 }
@@ -253,9 +309,43 @@ function retryTurn(turn: ConvTurn) {
   activeConv().retry(turn);
 }
 function askPreset(q: string) {
-  if (ask.busy.value) return;
-  ask.run(q);
+  const c = activeConv();
+  if (c.busy.value) return;
+  c.run(q);
 }
+
+function conversationMarkdown(): string {
+  return activeTurns.value
+    .filter((tn) => tn.answer.trim())
+    .map((tn) => {
+      const srcBlock = tn.sources.length
+        ? `\n\n> ${t("ai.sources")}: ${tn.sources.map((s) => `${s.bookTitle} (${s.chapterTitle})`).join(" · ")}`
+        : "";
+      return `### ${tn.question}\n\n${tn.answer.trim()}${srcBlock}`;
+    })
+    .join("\n\n---\n\n");
+}
+
+async function copyConversation() {
+  const md = conversationMarkdown();
+  if (!md) return;
+  try {
+    if (!(await copyText(md))) { throw new Error("copy"); }
+    toast.show(t("ai.conversationCopied"));
+  } catch {
+    toast.error(t("common.copyFailed"));
+  }
+}
+
+// Export the conversation as a Markdown file — the panel has no other way to
+// take a conversation out of the app.
+function exportConversation() {
+  const md = conversationMarkdown();
+  if (!md) return;
+  const stamp = new Date().toISOString().slice(0, 10);
+  downloadFile(md, `hiread-ai-${mode.value}-${stamp}.md`, "text/markdown");
+}
+
 function newConversation() {
   activeConv().reset();
   question.value = "";
@@ -263,10 +353,21 @@ function newConversation() {
   nextTick(() => textareaRef.value?.focus());
 }
 
-function copyTurn(turn: ConvTurn) {
+const copiedTurnIdx = ref<number | null>(null);
+let copiedTurnTimer: number | undefined;
+onUnmounted(() => clearTimeout(copiedTurnTimer));
+
+function copyTurn(turn: ConvTurn, idx: number) {
   if (!turn.answer) return;
-  navigator.clipboard.writeText(turn.answer).then(
-    () => toast.show(t("reader.textCopied")),
+  copyText(turn.answer).then((ok) => { if (!ok) throw new Error("copy"); }).then(
+    () => {
+      copiedTurnIdx.value = idx;
+      toast.show(t("ai.answerCopied"));
+      clearTimeout(copiedTurnTimer);
+      copiedTurnTimer = window.setTimeout(() => {
+        copiedTurnIdx.value = null;
+      }, 1600);
+    },
     () => {},
   );
 }
@@ -341,15 +442,17 @@ function onModeKey(e: KeyboardEvent) {
   );
 }
 
+// Auto-focus the composer when switching between Chat and Ask tabs.
+watch(mode, () => {
+  nextTick(() => textareaRef.value?.focus());
+});
+
 // Escape closes from anywhere inside (capture so it beats the global map).
-function onWindowKey(e: KeyboardEvent) {
-  if (e.key === "Escape") {
-    e.stopPropagation();
-    emit("close");
-  }
-}
+useEscapeKey(() => emit("close"));
+
 onMounted(() => {
-  window.addEventListener("keydown", onWindowKey, true);
+  hydrate(chat, readStored("chat"));
+  hydrate(ask, readStored("ask"));
   // Load the runtime-tunable knobs the AI settings section writes. The backend
   // reads its own copy per request; these drive the matching UI behaviour
   // (chip cap, history depth).
@@ -359,13 +462,16 @@ onMounted(() => {
       historyTurns.value = clampInt(hist, 6, 0, 50);
     })
     .catch(() => {});
+  if (props.initialPrompt?.trim()) {
+    activeConv().run(props.initialPrompt.trim());
+  }
 });
 onUnmounted(() => {
-  window.removeEventListener("keydown", onWindowKey, true);
   // Closing the panel mid-stream must stop the backend generation, not leave it
   // running (and billing) to completion in the background — for both modes.
   ask.cancel();
   chat.cancel();
+  persist();
 });
 </script>
 
@@ -405,50 +511,92 @@ onUnmounted(() => {
             </button>
           </div>
           <button
-            v-if="(mode === 'ask' || mode === 'chat') && activeTurns.length"
-            class="tb-btn"
-            @click="newConversation"
-            :title="t('ai.newChat')"
-            :aria-label="t('ai.newChat')"
+            v-if="mode === 'ask' && props.bookId != null"
+            type="button"
+            class="ai-asst-scope ai-asst-scope-btn"
+            :data-scope="askScoped ? 'book' : 'library'"
+            :title="t('ai.toggleScopeHint')"
+            @click="toggleAskScope"
           >
-            <Icon name="plus" :size="15" />
+            {{ t(askScoped ? 'ai.scopeBook' : 'ai.scopeLibrary') }}
           </button>
-          <button
-            class="tb-btn"
-            @click="emit('close')"
-            :title="t('common.close')"
-            :aria-label="t('common.close')"
+          <span
+            v-else
+            class="ai-asst-scope"
+            :data-scope="mode === 'chat' ? 'general' : (askScoped ? 'book' : 'library')"
           >
-            <Icon name="x" :size="15" />
-          </button>
+            {{ mode === 'chat' ? t('ai.scopeGeneral') : t(askScoped ? 'ai.scopeBook' : 'ai.scopeLibrary') }}
+          </span>
+          <div class="ai-asst-head-actions">
+            <button
+              v-if="(mode === 'ask' || mode === 'chat') && activeTurns.some((tn) => tn.answer.trim())"
+              type="button"
+              class="tb-btn"
+              @click="exportConversation"
+              :title="t('ai.exportConversation')"
+              :aria-label="t('ai.exportConversation')"
+            >
+              <Icon name="share" :size="14" />
+            </button>
+            <button
+              v-if="(mode === 'ask' || mode === 'chat') && activeTurns.some((tn) => tn.answer.trim())"
+              type="button"
+              class="tb-btn"
+              @click="copyConversation"
+              :title="t('ai.copyConversation')"
+              :aria-label="t('ai.copyConversation')"
+            >
+              <Icon name="copy" :size="14" />
+            </button>
+            <button
+              v-if="(mode === 'ask' || mode === 'chat') && activeTurns.length"
+              type="button"
+              class="tb-btn"
+              @click="newConversation"
+              :title="t('ai.newChat')"
+              :aria-label="t('ai.newChat')"
+            >
+              <Icon name="plus" :size="15" />
+            </button>
+            <button
+              type="button"
+              class="tb-btn"
+              @click="emit('close')"
+              :title="t('common.close')"
+              :aria-label="t('common.close')"
+            >
+              <Icon name="x" :size="15" />
+            </button>
+          </div>
         </div>
 
         <!-- Ask (RAG over the book) & Chat (plain) share the conversation UI -->
         <div class="ai-asst-body">
           <div class="ai-asst-scroll" ref="scrollRef" @scroll="onScroll">
             <div v-if="activeTurns.length === 0" class="ai-asst-empty">
-              <template v-if="mode === 'ask'">
-                <Icon name="search" :size="22" />
-                <p>{{ t(askScoped ? "ai.askEmpty" : "ai.askEmptyLibrary") }}</p>
-                <div v-if="askPresets.length" class="ai-asst-presets">
-                  <button
-                    v-for="(p, i) in askPresets"
-                    :key="i"
-                    type="button"
-                    class="ai-asst-preset"
-                    @click="askPreset(p)"
-                  >
-                    <Icon name="sparkle" :size="12" /> {{ p }}
-                  </button>
-                </div>
-              </template>
-              <template v-else>
-                <Icon name="sparkle" :size="22" />
-                <p>{{ t("ai.chatEmpty") }}</p>
-              </template>
+              <div class="glyph"><Icon :name="mode === 'ask' ? 'search' : 'sparkle'" :size="20" /></div>
+              <p>{{ mode === 'ask' ? t(askScoped ? "ai.askEmpty" : "ai.askEmptyLibrary") : t("ai.chatEmpty") }}</p>
+              <div v-if="activePresets.length" class="ai-asst-presets">
+                <button
+                  v-for="(p, i) in activePresets"
+                  :key="i"
+                  type="button"
+                  class="ai-asst-preset"
+                  @click="askPreset(p)"
+                >
+                  <span class="ai-asst-preset-num">{{ String(i + 1).padStart(2, "0") }}</span>
+                  <span class="ai-asst-preset-text">{{ p }}</span>
+                  <Icon name="chevron-right" :size="12" class="ai-asst-preset-arrow" />
+                </button>
+              </div>
             </div>
             <div v-for="(turn, i) in activeTurns" :key="i" class="ai-asst-turn">
-              <div class="ai-asst-q">{{ turn.question }}</div>
+              <div class="ai-turn-q">
+                <div class="ai-asst-q">{{ turn.question }}</div>
+              </div>
+              <div class="ai-turn-a">
+                <span class="ai-avatar" aria-hidden="true"><Icon name="sparkle-fill" :size="13" /></span>
+                <div class="ai-turn-a-body">
               <div v-if="turn.busy && !turn.answer" class="ai-loading">
                 <span class="ai-dot" /><span class="ai-dot" /><span class="ai-dot" />
                 <span :style="{ marginLeft: '4px' }">{{ t("ai.thinking") }}</span>
@@ -457,10 +605,10 @@ onUnmounted(() => {
                 <Icon name="alert" :size="18" />
                 <span v-if="turn.reason === 'noKey'">{{ t("error.noAiKey") }}</span>
                 <span v-else>{{ t("ai.askError") }}</span>
-                <button v-if="turn.reason === 'noKey'" class="empty-retry" @click="openSettings">
+                <button v-if="turn.reason === 'noKey'" type="button" class="empty-retry" @click="openSettings">
                   <Icon name="settings" :size="12" /> {{ t("reader.aiOpenSettings") }}
                 </button>
-                <button v-else class="empty-retry" @click="retryTurn(turn)">
+                <button v-else type="button" class="empty-retry" @click="retryTurn(turn)">
                   <Icon name="refresh" :size="12" /> {{ t("common.retry") }}
                 </button>
               </div>
@@ -493,13 +641,60 @@ onUnmounted(() => {
                     </button>
                   </div>
                   <div class="ai-asst-turn-actions">
-                    <button class="s-btn" @click="copyTurn(turn)">
-                      <Icon name="copy" :size="12" /> {{ t("common.copy") }}
+                    <button
+                      type="button"
+                      class="s-btn ai-copy-btn"
+                      :class="{ copied: copiedTurnIdx === i }"
+                      @click="copyTurn(turn, i)"
+                    >
+                      <Icon :name="copiedTurnIdx === i ? 'check' : 'copy'" :size="12" />
+                      {{ copiedTurnIdx === i ? t("ai.answerCopied") : t("ai.copyAnswer") }}
+                    </button>
+                    <button
+                      v-if="i === activeTurns.length - 1 && !activeBusy"
+                      type="button"
+                      class="s-btn ai-regen-btn"
+                      @click="retryTurn(turn)"
+                      :title="t('ai.regenerate')"
+                    >
+                      <Icon name="refresh" :size="12" />
+                      {{ t("ai.regenerate") }}
+                    </button>
+                    <span v-if="turn.answer.trim()" class="ai-turn-chars">
+                      {{ t("reader.chapterChars", { n: turn.answer.replace(/\s+/g, '').length }) }}
+                    </span>
+                  </div>
+                  <div
+                    v-if="i === activeTurns.length - 1 && !activeBusy && quickFollowUps.length"
+                    class="ai-asst-followups"
+                  >
+                    <button
+                      v-for="(fu, fi) in quickFollowUps"
+                      :key="fi"
+                      type="button"
+                      class="ai-followup-chip"
+                      @click="askPreset(fu)"
+                    >
+                      {{ fu }}
                     </button>
                   </div>
                 </template>
               </template>
+                </div>
+              </div>
             </div>
+          </div>
+          <div v-if="!activeBusy && mode === 'ask'" class="ai-asst-templates">
+            <button
+              v-for="(tpl, ti) in quickTemplates"
+              :key="ti"
+              type="button"
+              class="ai-template-pill"
+              @click="askPreset(tpl.prompt)"
+            >
+              <Icon name="sparkle" :size="10" />
+              {{ tpl.label }}
+            </button>
           </div>
           <form class="ai-asst-input" @submit.prevent="submitCurrent">
             <textarea

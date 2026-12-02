@@ -26,8 +26,9 @@ func AssetMiddleware(dataDir string) func(http.Handler) http.Handler {
 				if ct := contentType(r.URL.Path); ct != "" {
 					w.Header().Set("Content-Type", ct)
 				}
-				// Files are content-addressed by id; safe to cache hard.
-				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				// Re-adding the same URL overwrites the file in place, so the URL
+				// is not immutable: let the browser cache but revalidate each use.
+				w.Header().Set("Cache-Control", "no-cache")
 				fileServer.ServeHTTP(w, r)
 				return
 			}

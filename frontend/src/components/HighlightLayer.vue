@@ -95,12 +95,19 @@ const editingHl = computed(() =>
   editing.value ? highlights.value.find((h) => h.id === editing.value!.hlId) : undefined,
 );
 
-// Load the article's stored highlights.
+// Load the article's stored highlights, guarding against out-of-order
+// responses when switching chapters rapidly.
+let reloadGen = 0;
 const reload = () => {
+  const mine = ++reloadGen;
   api
     .listHighlights(props.bookId, props.chapterIndex)
-    .then((hs) => (highlights.value = hs))
-    .catch(() => (highlights.value = []));
+    .then((hs) => {
+      if (mine === reloadGen) highlights.value = hs;
+    })
+    .catch(() => {
+      if (mine === reloadGen) highlights.value = [];
+    });
 };
 
 // ── re-apply <mark>s to the live body ───────────────────────────────────────
@@ -110,6 +117,8 @@ const reload = () => {
 // until the next edit) — silently drops every mark. A MutationObserver re-applies
 // them whenever the body's child list changes.
 let obs: MutationObserver | null = null;
+let mutationGen = 0;
+let flashTimer: number | null = null;
 
 const applyMarks = (el: HTMLElement) => {
   // Suspend observation while we mutate so our own <mark> edits do not
@@ -130,7 +139,9 @@ let mutationScheduled = false;
 function scheduleApplyMarks(el: HTMLElement) {
   if (mutationScheduled) return;
   mutationScheduled = true;
+  const mine = ++mutationGen;
   Promise.resolve().then(() => {
+    if (mine !== mutationGen) return;
     mutationScheduled = false;
     applyMarks(el);
   });
@@ -166,7 +177,11 @@ function focusPendingHighlight(rootEl: HTMLElement): void {
     target.scrollIntoView({ behavior: "smooth", block: "center" });
   }
   target.classList.add("hl-flash");
-  window.setTimeout(() => target.classList.remove("hl-flash"), 1500);
+  if (flashTimer !== null) window.clearTimeout(flashTimer);
+  flashTimer = window.setTimeout(() => {
+    flashTimer = null;
+    target.classList.remove("hl-flash");
+  }, 1500);
   ui.consumePendingHighlight();
 }
 
@@ -174,12 +189,27 @@ function focusPendingHighlight(rootEl: HTMLElement): void {
 let swallowMouseUp = false;
 let lastTouchEnd = 0;
 let createTimer = 0;
+let swallowTimer: number | null = null;
+
+function clearDeferredWork() {
+  window.clearTimeout(createTimer);
+  createTimer = 0;
+  if (flashTimer !== null) window.clearTimeout(flashTimer);
+  flashTimer = null;
+  if (swallowTimer !== null) window.clearTimeout(swallowTimer);
+  swallowTimer = null;
+  swallowMouseUp = false;
+  mutationGen += 1;
+  mutationScheduled = false;
+}
 
 function closeCreating() {
   creating.value = null;
   globalThis.getSelection()?.removeAllRanges();
   swallowMouseUp = true;
-  window.setTimeout(() => {
+  if (swallowTimer !== null) window.clearTimeout(swallowTimer);
+  swallowTimer = window.setTimeout(() => {
+    swallowTimer = null;
     swallowMouseUp = false;
   }, 50);
 }
@@ -187,6 +217,8 @@ function closeCreating() {
 const onMouseUp = (ev: Event) => {
   if (swallowMouseUp) {
     swallowMouseUp = false;
+    if (swallowTimer !== null) window.clearTimeout(swallowTimer);
+    swallowTimer = null;
     return;
   }
   if (ev instanceof MouseEvent && ev.button !== 0) return;
@@ -262,7 +294,7 @@ function bind(el: HTMLElement): () => void {
     el.removeEventListener("mouseup", onMouseUp);
     el.removeEventListener("touchend", onMouseUp);
     el.removeEventListener("click", onBodyClick, true);
-    window.clearTimeout(createTimer);
+    clearDeferredWork();
   };
 }
 
@@ -334,8 +366,10 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  reloadGen += 1;
   unbind?.();
   unbind = null;
+  clearDeferredWork();
 });
 
 // ── CRUD ────────────────────────────────────────────────────────────────────
@@ -422,17 +456,3 @@ const deleteHighlight = (hl: Highlight) => {
     :on-delete="deleteHighlight"
   />
 </template>
-
-<style>
-/* Focus flash for the highlight the user clicked on the highlights pane.
-   Unscoped: the <mark> lives inside the article body which Vue owns via
-   v-html, so a scoped selector wouldn't reach it. */
-@keyframes hl-flash-anim {
-  0%   { box-shadow: 0 0 0 0 var(--accent, oklch(0.56 0.13 250)); }
-  60%  { box-shadow: 0 0 0 8px transparent; }
-  100% { box-shadow: 0 0 0 0 transparent; }
-}
-mark.hl-flash {
-  animation: hl-flash-anim 1.4s ease-out;
-}
-</style>

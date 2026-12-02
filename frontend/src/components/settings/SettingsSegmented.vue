@@ -17,6 +17,7 @@ const emit = defineEmits<{
 <template>
   <div class="s-seg" role="group" :aria-label="ariaLabel">
     <button
+      type="button"
       v-for="o in options"
       :key="o.value"
       :class="{ on: value === o.value }"

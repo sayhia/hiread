@@ -35,6 +35,11 @@ const (
 	FormatMD   Format = "md"
 )
 
+// MaxImportBytes caps what callers read into memory and store for one book.
+// A 200 MB scanned PDF is legitimate, but beyond that keeping the whole file as
+// a BLOB stops being reasonable. Desktop and CLI imports share this limit.
+const MaxImportBytes int64 = 200 << 20
+
 // Metadata is what a parser can learn about a book without reading its body.
 // Every field is best-effort: formats disagree on what they carry, and plain
 // text carries nothing at all, so callers fall back to the file name.

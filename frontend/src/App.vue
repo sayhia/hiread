@@ -5,7 +5,7 @@
 
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { useQueryClient } from "@tanstack/vue-query";
+import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import { Events } from "@wailsio/runtime";
 import * as api from "./api";
 import { useUi, PANEL_BOUNDS, type DarkShade } from "./stores/ui";
@@ -15,9 +15,12 @@ import { inkFor } from "./lib/paper";
 import { useToasts, toast as toastApi, reportError } from "./stores/toasts";
 import { checkForUpdates } from "./lib/updater";
 import { isMac } from "./lib/platform";
+import { safeGet, safeSet } from "./lib/storage";
 import Sidebar from "./components/Sidebar.vue";
 import Library from "./components/Library.vue";
+import StudioHeader from "./components/StudioHeader.vue";
 const HighlightsPane = defineAsyncComponent(() => import("./components/HighlightsPane.vue"));
+const StatsPane = defineAsyncComponent(() => import("./components/StatsPane.vue"));
 const AIAssistant = defineAsyncComponent(() => import("./components/AIAssistant.vue"));
 // Dialogs render only when opened — load their (heavy, multi-section) code on
 // first open rather than at startup.
@@ -40,15 +43,40 @@ const toasts = useToasts();
 // Accent palettes live in lib/accents.ts, shared with the Appearance settings
 // swatches so the picker always shows exactly what gets applied. Hiread's set
 // is the cool azure/cyan/indigo/slate family.
-const DARK_PAPER: Record<DarkShade, string> = { default: "#0C121C", dimmer: "#080D14", black: "#000000" };
+const DARK_PAPER: Record<DarkShade, string> = { default: "#090B10", dimmer: "#06080C", black: "#000000" };
 
 const cpOpen = ref(false);
 const settings = reactive<{ open: boolean; section?: string }>({ open: false });
 const detailsId = ref<number | null>(null);
-const aiAssistant = reactive<{ open: boolean; mode: "ask" | "chat" }>({ open: false, mode: "chat" });
+const aiAssistant = reactive<{
+  open: boolean;
+  mode: "ask" | "chat";
+  prompt?: string;
+  bookId?: number | null;
+}>({ open: false, mode: "chat" });
+
+watch(
+  () => ui.aiRequest,
+  (req) => {
+    if (!req) return;
+    const consumed = ui.consumeAiRequest();
+    if (!consumed) return;
+    aiAssistant.mode = consumed.mode;
+    aiAssistant.prompt = consumed.prompt;
+    aiAssistant.bookId = consumed.bookId !== undefined ? consumed.bookId : ui.selectedBookId;
+    aiAssistant.open = true;
+  },
+);
 const libraryRef = ref<InstanceType<typeof Library> | null>(null);
 const overlayRef = ref<HTMLElement | null>(null);
 let readerRestoreFocus: HTMLElement | null = null;
+const dockCollapsed = ref(safeGet("studio.dockCollapsed") === "1");
+const counts = useQuery({ queryKey: ["libraryCounts"], queryFn: api.libraryCounts, staleTime: 30_000 });
+
+function toggleDock() {
+  dockCollapsed.value = !dockCollapsed.value;
+  safeSet("studio.dockCollapsed", dockCollapsed.value ? "1" : "0");
+}
 const modalOverReader = computed(
   () => cpOpen.value || settings.open || aiAssistant.open || detailsId.value != null,
 );
@@ -61,6 +89,10 @@ const showToast = toastApi.show;
 // CSS rules, so this attribute MUST be set or the brand row sits under the
 // traffic lights.
 document.documentElement.dataset.platform = isMac ? "mac" : "other";
+const hasNativeMacChrome = isMac && Boolean(
+  (window as unknown as { webkit?: { messageHandlers?: { external?: unknown } } }).webkit?.messageHandlers?.external,
+);
+document.documentElement.dataset.nativeChrome = hasNativeMacChrome ? "true" : "false";
 
 // ── appearance → document root ──
 watch(
@@ -81,7 +113,7 @@ watch(
     // Mirror the theme's paper colour onto the native window backing, so the
     // strip a fast macOS resize exposes beyond the webview's last frame
     // matches the theme instead of flashing light paper in dark mode.
-    const hex = dark ? DARK_PAPER[ui.darkShade] : "#E8E6E1";
+    const hex = dark ? DARK_PAPER[ui.darkShade] : "#F2F1EC";
     const n = parseInt(hex.slice(1), 16);
     api.setWindowBackground((n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff).catch(() => {});
   },
@@ -351,12 +383,16 @@ function openSettings(section?: string) {
 function applyStartupView() {
   const view = ui.prefs.startupView;
   if (view === "last") {
-    const raw = localStorage.getItem("lastView");
+    const raw = safeGet("lastView");
     if (raw) {
       try {
         const { query, label, name, pane } = JSON.parse(raw);
         if (pane === "highlights") {
           ui.showHighlights();
+          return;
+        }
+        if (pane === "stats") {
+          ui.showStats();
           return;
         }
         if (query?.kind) {
@@ -372,6 +408,10 @@ function applyStartupView() {
   }
   if (view === "highlights") {
     ui.showHighlights();
+    return;
+  }
+  if (view === "stats") {
+    ui.showStats();
     return;
   }
   const labels = {
@@ -415,6 +455,24 @@ function handleCommand(action: string) {
     case "highlights":
       ui.showHighlights();
       break;
+    case "stats":
+      ui.showStats();
+      break;
+    case "view-all":
+      ui.select({ kind: "all" }, t("smart.all"));
+      break;
+    case "view-reading":
+      ui.select({ kind: "reading" }, t("smart.reading"));
+      break;
+    case "view-favorite":
+      ui.select({ kind: "favorite" }, t("smart.favorite"));
+      break;
+    case "view-finished":
+      ui.select({ kind: "finished" }, t("smart.finished"));
+      break;
+    case "theme":
+      ui.setTheme(ui.resolvedTheme === "dark" ? "light" : "dark");
+      break;
   }
 }
 
@@ -453,6 +511,22 @@ function onKey(e: KeyboardEvent) {
     e.preventDefault();
     if (document.querySelector(".settings-backdrop, .cp-backdrop, .modal-backdrop, .image-viewer")) return;
     ui.requestTocSearch();
+    return;
+  }
+  if (mod && e.key === "\\") {
+    if (ui.selectedBookId != null) return;
+    e.preventDefault();
+    if (document.querySelector(".settings-backdrop, .cp-backdrop, .modal-backdrop, .image-viewer")) return;
+    toggleDock();
+    return;
+  }
+  if (mod && (e.key === "1" || e.key === "2" || e.key === "3")) {
+    if (ui.selectedBookId != null) return;
+    if (document.querySelector(".settings-backdrop, .cp-backdrop, .modal-backdrop, .image-viewer")) return;
+    e.preventDefault();
+    if (e.key === "1") ui.select(ui.query, ui.queryLabel);
+    else if (e.key === "2") ui.showHighlights();
+    else ui.showStats();
     return;
   }
   if (mod) return;
@@ -504,11 +578,14 @@ onMounted(() => {
     Events.On("tray-add-books", () => libraryRef.value?.pickBooks()),
   );
 
-  window.setTimeout(() => void checkForUpdates(true), 4000);
+  updateCheckTimer = window.setTimeout(() => void checkForUpdates(true), 4000);
   window.addEventListener("keydown", onKey);
 });
 
+let updateCheckTimer: number | undefined;
+
 onBeforeUnmount(() => {
+  if (updateCheckTimer != null) window.clearTimeout(updateCheckTimer);
   window.removeEventListener("keydown", onKey);
   for (const off of offs) {
     try {
@@ -521,42 +598,59 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="app-shell">
+  <div class="app-shell studio-shell">
     <div
-      class="window"
-      :class="{ focus: ui.focusMode }"
+      class="window studio-window"
+      :class="{ focus: ui.focusMode, 'dock-collapsed': dockCollapsed }"
       :inert="ui.selectedBookId != null"
       :aria-hidden="ui.selectedBookId != null ? true : undefined"
     >
-      <Sidebar
+      <!-- Top Studio Command & Navigation Header -->
+      <StudioHeader
+        :dock-collapsed="dockCollapsed"
+        :counts="counts.data.value"
+        @toggle-dock="toggleDock"
+        @search="cpOpen = true"
+        @ai="aiAssistant.mode = 'chat'; aiAssistant.open = true"
         @add-books="libraryRef?.pickBooks()"
-        @open-settings="openSettings"
-        @search-click="cpOpen = true"
-        @select-highlights="ui.showHighlights()"
-        @ai-assistant="aiAssistant.mode = 'chat'; aiAssistant.open = true"
+        @open-settings="openSettings()"
       />
-      <HighlightsPane v-if="ui.middlePane === 'highlights'" @open-highlight="onOpenHighlight" />
-      <Library
-        v-show="ui.middlePane === 'library'"
-        ref="libraryRef"
-        @toast="(s: string) => showToast(s)"
-        @details="(id: number) => (detailsId = id)"
-      />
-      <!-- Sidebar resize handle at the rail+panel | grid boundary. Hidden in
-           focus mode (the sidebar and grid collapse to the reader). -->
-      <div
-        v-if="!ui.focusMode"
-        class="resize-handle-slot"
-        :style="{ left: 'calc(var(--col-rail) + var(--col-sidebar))' }"
-      >
-        <ResizeHandle
-          :width="ui.sidebarWidth"
-          side="right"
-          :min="PANEL_BOUNDS.sidebar.min"
-          :max="PANEL_BOUNDS.sidebar.max"
-          :label="t('app.resizeSidebar')"
-          @resize="(w: number) => ui.setPanel({ sidebarWidth: w })"
-        />
+
+      <!-- Studio Body: Collapsible Shelf Dock + Editorial Gallery Canvas -->
+      <div class="studio-body">
+        <aside v-show="!dockCollapsed" class="studio-dock">
+          <Sidebar
+            @add-books="libraryRef?.pickBooks()"
+            @open-settings="openSettings"
+            @search-click="cpOpen = true"
+            @select-highlights="ui.showHighlights()"
+            @select-stats="ui.showStats()"
+            @ai-assistant="aiAssistant.mode = 'chat'; aiAssistant.open = true"
+          />
+          <div
+            v-if="!ui.focusMode"
+            class="resize-handle-slot studio-dock-resize"
+          >
+            <ResizeHandle
+              :width="ui.sidebarWidth"
+              side="right"
+              :min="PANEL_BOUNDS.sidebar.min"
+              :max="PANEL_BOUNDS.sidebar.max"
+              :label="t('app.resizeSidebar')"
+              @resize="(w: number) => ui.setPanel({ sidebarWidth: w })"
+            />
+          </div>
+        </aside>
+        <main class="studio-canvas">
+          <HighlightsPane v-if="ui.middlePane === 'highlights'" @open-highlight="onOpenHighlight" />
+          <StatsPane v-else-if="ui.middlePane === 'stats'" />
+          <Library
+            v-show="ui.middlePane === 'library'"
+            ref="libraryRef"
+            @toast="(s: string) => showToast(s)"
+            @details="(id: number) => (detailsId = id)"
+          />
+        </main>
       </div>
     </div>
   </div>
@@ -568,6 +662,7 @@ onBeforeUnmount(() => {
     class="reader-overlay"
     tabindex="-1"
     role="dialog"
+    aria-modal="true"
     :aria-label="t('library.read')"
     :inert="modalOverReader"
     :aria-hidden="modalOverReader || undefined"
@@ -578,6 +673,7 @@ onBeforeUnmount(() => {
       @close="closeReader"
     />
     <button
+      type="button"
       class="reader-overlay-close"
       @click="closeReader"
       :title="t('common.close')"
@@ -610,9 +706,10 @@ onBeforeUnmount(() => {
   <AIAssistant
     v-if="aiAssistant.open"
     :initial-mode="aiAssistant.mode"
-    :book-id="ui.selectedBookId"
-    @close="aiAssistant.open = false"
-    @open-settings="(s?: string) => { aiAssistant.open = false; openSettings(s); }"
+    :initial-prompt="aiAssistant.prompt"
+    :book-id="aiAssistant.bookId !== undefined ? aiAssistant.bookId : ui.selectedBookId"
+    @close="aiAssistant.open = false; aiAssistant.prompt = undefined; aiAssistant.bookId = undefined"
+    @open-settings="(s?: string) => { aiAssistant.open = false; aiAssistant.prompt = undefined; aiAssistant.bookId = undefined; openSettings(s); }"
   />
 
   <div role="status" aria-live="polite">
@@ -632,6 +729,7 @@ onBeforeUnmount(() => {
       <span class="toast-text">{{ toasts.current.text }}</span>
       <kbd v-if="toasts.current.kbd" aria-hidden="true">{{ toasts.current.kbd }}</kbd>
       <button
+        type="button"
         v-if="toasts.current.action"
         class="toast-action"
         @click="toasts.current.action.run(); toasts.dismiss(toasts.current.id)"
@@ -639,6 +737,7 @@ onBeforeUnmount(() => {
         {{ toasts.current.action.label }}
       </button>
       <button
+        type="button"
         v-if="toasts.current.tone === 'error' || toasts.current.action"
         class="toast-dismiss"
         :aria-label="t('common.close')"

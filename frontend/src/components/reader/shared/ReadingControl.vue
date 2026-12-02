@@ -247,11 +247,13 @@ const atMax = computed(() => {
           :aria-label="t('reading.stepUp', { name: label })"
           @click="nudge(1)"
         >+</button>
-        <span
+        <button
+          type="button"
           class="rs-value"
           :title="t('reading.reset')"
+          :aria-label="`${label}: ${displayValue} — ${t('reading.reset')}`"
           @dblclick="resetThis"
-        >{{ displayValue }}</span>
+        >{{ displayValue }}</button>
       </template>
 
       <input

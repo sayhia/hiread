@@ -37,6 +37,7 @@ import HighlightLayer from "../../HighlightLayer.vue";
 import Icon from "../../Icon.vue";
 import ImageViewer from "../../ImageViewer.vue";
 import TocPane from "../shared/TocPane.vue";
+import { copyText } from "../../../lib/clipboard";
 const ChapterSummary = defineAsyncComponent(() => import("../shared/ChapterSummary.vue"));
 import TextReaderToolbar from "./TextReaderToolbar.vue";
 import ReaderStatus from "./ReaderStatus.vue";
@@ -147,15 +148,18 @@ function trackColumns() {
 // time with the window open.
 useReadingReminder({ scrollRef });
 
+let unmounted = false;
 let sizeWatch: ResizeObserver | undefined;
+let resizeRaf = 0;
+const flashTimers = new Set<number>();
 onMounted(() => {
   if (typeof ResizeObserver !== "function") return;
-  let frame = 0;
   sizeWatch = new ResizeObserver((entries) => {
     // A drag of the window edge is a stream of these; one per frame is enough
     // to keep the place without fighting the compositor.
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => {
+    cancelAnimationFrame(resizeRaf);
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = 0;
       const scroller = scrollRef.value;
       // Only a change to the *window* should move the scroller. Observing the
       // body and writing scrollLeft from those ticks is what made vertical
@@ -173,9 +177,13 @@ onMounted(() => {
   if (bodyRef.value) sizeWatch.observe(bodyRef.value);
 });
 onBeforeUnmount(() => {
+  unmounted = true;
   sizeWatch?.disconnect();
+  cancelAnimationFrame(resizeRaf);
   clearTimeout(chapterInTimer);
   clearTimeout(reloadTimer);
+  for (const id of flashTimers) window.clearTimeout(id);
+  flashTimers.clear();
   cancelAnimationFrame(lineRaf);
 });
 const pagedStyle = computed(() => ({
@@ -477,11 +485,14 @@ watch(
   ],
   scheduleLineNumbers,
 );
-document.fonts?.ready.then(() => scheduleLineNumbers()).catch(() => {});
+document.fonts?.ready.then(() => {
+  if (!unmounted) scheduleLineNumbers();
+}).catch(() => {});
 const { imageSrcs, imageAlts, viewerIndex, releaseImages, resolveImages } = useChapterImages(
   bookId,
   bodyRef,
   {
+    figureLabel: (n) => t("reader.figure", { n }),
     onLayout: () => {
       reflow();
       measurePages();
@@ -790,7 +801,11 @@ function scrollPendingSnippet() {
   if (!target) return;
   pendingSnippet = "";
   target.classList.add("hl-flash");
-  window.setTimeout(() => target.classList.remove("hl-flash"), 1500);
+  const flashId = window.setTimeout(() => {
+    flashTimers.delete(flashId);
+    target.classList.remove("hl-flash");
+  }, 1500);
+  flashTimers.add(flashId);
   const ax = axis.value;
   const m = metrics(el, ax);
   const to = isAcross(ax)
@@ -811,6 +826,38 @@ const prevChapter = computed(() =>
 const nextChapter = computed(() =>
   hasNext.value ? chapters.value[chapterIndex.value + 1] : undefined,
 );
+const showBackToTop = computed(
+  () =>
+    !paged.value &&
+    !vertical.value &&
+    chapterRatio.value > 0.14 &&
+    chromeVisible.value &&
+    !tocOpen.value &&
+    !typeOpen.value &&
+    !transOpen.value,
+);
+
+function scrollToTop() {
+  const el = scrollRef.value;
+  if (!el) return;
+  yieldMotion();
+  el.scrollTo({
+    top: 0,
+    behavior: ui.prefs.reduceMotion ? "auto" : "smooth",
+  });
+}
+
+async function copyChapterText() {
+  const bodyText = bodyRef.value?.innerText?.trim() || "";
+  const heading = displayTitle.value ? `# ${displayTitle.value}\n\n` : "";
+  if (!bodyText && !heading) return;
+  try {
+    if (!(await copyText(`${heading}${bodyText}`))) { throw new Error("copy"); }
+    emit("toast", t("reader.chapterCopied"));
+  } catch {
+    emit("toast", t("common.copyFailed"));
+  }
+}
 </script>
 
 <template>
@@ -834,6 +881,7 @@ const nextChapter = computed(() =>
       :book-id="bookId"
       :book-title="book.title"
       :chapter-title="c?.title"
+      :book-percent="livePercent"
       :scrolled="scrolled"
       :chrome-visible="chromeVisible"
       :toc-open="tocOpen"
@@ -872,6 +920,7 @@ const nextChapter = computed(() =>
       :on-stop-speech="stopSpeech"
       :on-toggle-auto="toggleAuto"
       :on-close-type="() => (typeOpen = false)"
+      :on-copy-chapter="copyChapterText"
       :on-open-settings="(s?: string) => emit('open-settings', s)"
     />
 
@@ -929,6 +978,7 @@ const nextChapter = computed(() =>
           </div>
           <h1 class="article-title">{{ displayTitle }}</h1>
           <p v-if="book.author" class="article-byline">{{ book.author }}</p>
+          <div class="article-head-rule" aria-hidden="true" />
         </header>
 
         <ChapterSummary
@@ -947,13 +997,13 @@ const nextChapter = computed(() =>
           role="group"
           :aria-label="t('reader.tbTranslate')"
         >
-          <button :class="{ on: transView === 'original' }" @click="pickView('original')">
+          <button type="button" :class="{ on: transView === 'original' }" @click="pickView('original')">
             {{ t("reader.original") }}
           </button>
-          <button :class="{ on: transView === 'bilingual' }" @click="pickView('bilingual')">
+          <button type="button" :class="{ on: transView === 'bilingual' }" @click="pickView('bilingual')">
             {{ t("reader.bilingual") }}
           </button>
-          <button :class="{ on: transView === 'translation' }" @click="pickView('translation')">
+          <button type="button" :class="{ on: transView === 'translation' }" @click="pickView('translation')">
             {{ t("reader.translation") }}
           </button>
         </div>
@@ -967,24 +1017,41 @@ const nextChapter = computed(() =>
 
         <div v-if="ui.readerEndMark" class="chapter-end-mark" aria-hidden="true"><span class="cem-diamond" /></div>
 
-        <button v-if="returnTo" class="link-back" @click="goBackFromLink">
+        <button type="button" v-if="returnTo" class="link-back" @click="goBackFromLink">
           <Icon name="skip-back" :size="13" />
           {{ returnTo.label ? t("reader.backToWithTitle", { title: returnTo.label }) : t("reader.backTo") }}
         </button>
 
+        <div v-if="!hasNext && !book.isFinished" class="chapter-finish-banner">
+          <div class="chapter-finish-copy">
+            <span class="chapter-finish-eyebrow">{{ t("reader.endOfBook") }}</span>
+            <strong class="chapter-finish-title">{{ book.title }}</strong>
+          </div>
+          <button type="button" class="chapter-finish-cta" @click="finish">
+            <Icon name="check-all" :size="14" />
+            {{ t("library.markFinished") }}
+          </button>
+        </div>
+
         <nav class="chapter-nav chapter-nav-cards">
           <!-- chapter-nav-btn kept for existing tests that click the foot nav. -->
-          <button class="chapter-nav-card chapter-nav-btn prev" :disabled="!hasPrev" @click="prev">
+          <button type="button" class="chapter-nav-card chapter-nav-btn prev" :disabled="!hasPrev" @click="prev">
             <span class="chapter-nav-dir">
               <Icon name="chevron-right" :size="14" class="chapter-nav-chevron prev" />
               {{ t("reader.prevChapter") }}
+              <span v-if="prevChapter && prevChapter.charCount > 0 && ui.prefs.showReadingTime" class="chapter-nav-min">
+                · {{ t("reader.minutes", { n: Math.max(1, Math.round(prevChapter.charCount / 300)) }) }}
+              </span>
             </span>
             <strong v-if="prevChapter">{{ prevChapter.title }}</strong>
             <span v-else class="chapter-nav-empty">—</span>
           </button>
-          <button class="chapter-nav-card chapter-nav-btn next" :disabled="!hasNext" @click="next">
+          <button type="button" class="chapter-nav-card chapter-nav-btn next" :disabled="!hasNext" @click="next">
             <span class="chapter-nav-dir">
               {{ t("reader.nextChapter") }}
+              <span v-if="nextChapter && nextChapter.charCount > 0 && ui.prefs.showReadingTime" class="chapter-nav-min">
+                · {{ t("reader.minutes", { n: Math.max(1, Math.round(nextChapter.charCount / 300)) }) }}
+              </span>
               <Icon name="chevron-right" :size="14" class="chapter-nav-chevron next" />
             </span>
             <strong v-if="nextChapter">{{ nextChapter.title }}</strong>
@@ -996,7 +1063,7 @@ const nextChapter = computed(() =>
       <div v-else-if="chapter.isError.value" class="empty" :style="{ flex: 1 }">
         <div class="glyph"><Icon name="alert" :size="22" /></div>
         <div>{{ t("reader.loadError") }}</div>
-        <button class="empty-retry" @click="chapter.refetch()">
+        <button type="button" class="empty-retry" @click="chapter.refetch()">
           <Icon name="refresh" :size="12" />
           {{ t("common.retry") }}
         </button>
@@ -1014,12 +1081,24 @@ const nextChapter = computed(() =>
       </div>
     </div>
 
+    <button
+      v-if="showBackToTop"
+      type="button"
+      class="reader-back-top"
+      :title="t('reading.backToTop')"
+      :aria-label="t('reading.backToTop')"
+      @click="scrollToTop"
+    >
+      <Icon name="arrow-up" :size="14" />
+    </button>
+
     <ReaderStatus
       :page="paged ? pageNow : undefined"
       :pages="paged ? pagesInChapter : undefined"
       :col="vertical && !paged ? (colNow?.col ?? 0) + 1 : undefined"
       :cols="vertical && !paged ? colNow?.cols : undefined"
       :ratio="chapterRatio"
+      :book-percent="livePercent"
       :minutes-left="minutesLeft"
       :visible="chromeVisible && !tocOpen && !typeOpen && !transOpen"
     />

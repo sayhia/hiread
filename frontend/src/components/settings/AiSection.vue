@@ -27,6 +27,9 @@ const recentLimit = ref(40);
 const summaryChars = ref(500);
 const historyTurns = ref(6);
 const chipCap = ref(12);
+// Output token cap: 4096 by default so long answers are not cut off; a local
+// model with a smaller max_output_tokens can be dialled down here.
+const maxTokens = ref(4096);
 
 function num(v: string | null, def: number, lo: number, hi: number): number {
   const n = v == null ? NaN : parseInt(v, 10);
@@ -41,13 +44,15 @@ onMounted(() => {
     api.getSetting("ai_summary_chars"),
     api.getSetting("ai_history_turns"),
     api.getSetting("ai_source_chip_cap"),
+    api.getSetting("ai_max_tokens"),
   ])
-    .then(([rag, rec, sum, hist, chip]) => {
+    .then(([rag, rec, sum, hist, chip, maxTok]) => {
       ragLimit.value = num(rag, 20, 1, 200);
       recentLimit.value = num(rec, 40, 1, 200);
       summaryChars.value = num(sum, 500, 100, 4000);
       historyTurns.value = num(hist, 6, 0, 50);
       chipCap.value = num(chip, 12, 1, 100);
+      maxTokens.value = num(maxTok, 4096, 256, 32768);
     })
     .catch(() => {});
 });
@@ -136,6 +141,22 @@ function onCommit(key: string, value: number, label: string): void {
         :aria-label="ariaLabel"
         @change="historyTurns = $event"
         @commit="onCommit('ai_history_turns', $event, t('settings.ai.historyTurns'))"
+      />
+    </SettingsRow>
+
+    <SettingsRow
+      :label="t('settings.ai.maxTokens')"
+      :desc="t('settings.ai.maxTokensDesc')"
+      v-slot="{ ariaLabel }"
+    >
+      <SettingsSlider
+        :value="maxTokens"
+        :min="256"
+        :max="32768"
+        :step="256"
+        :aria-label="ariaLabel"
+        @change="maxTokens = $event"
+        @commit="onCommit('ai_max_tokens', $event, t('settings.ai.maxTokens'))"
       />
     </SettingsRow>
 

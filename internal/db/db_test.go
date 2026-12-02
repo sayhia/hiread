@@ -313,6 +313,28 @@ func TestDeleteBookCascades(t *testing.T) {
 	}
 }
 
+func TestClampPagination(t *testing.T) {
+	tests := []struct {
+		name                  string
+		limit, offset         int64
+		fallback, max         int64
+		wantLimit, wantOffset int64
+	}{
+		{name: "negative limit is bounded", limit: -1, offset: -2, fallback: 20, max: 200, wantLimit: 20, wantOffset: 0},
+		{name: "zero limit stays empty", limit: 0, offset: 5, fallback: 20, max: 200, wantLimit: 0, wantOffset: 5},
+		{name: "normal page is unchanged", limit: 50, offset: 10, fallback: 20, max: 200, wantLimit: 50, wantOffset: 10},
+		{name: "large limit is capped", limit: 1 << 62, offset: 7, fallback: 20, max: 60, wantLimit: 60, wantOffset: 7},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotLimit, gotOffset := clampPagination(tt.limit, tt.offset, tt.fallback, tt.max)
+			if gotLimit != tt.wantLimit || gotOffset != tt.wantOffset {
+				t.Fatalf("clampPagination(%d, %d) = (%d, %d), want (%d, %d)", tt.limit, tt.offset, gotLimit, gotOffset, tt.wantLimit, tt.wantOffset)
+			}
+		})
+	}
+}
+
 func TestListBooksFiltersAndSorts(t *testing.T) {
 	d := openTemp(t)
 	ctx := context.Background()

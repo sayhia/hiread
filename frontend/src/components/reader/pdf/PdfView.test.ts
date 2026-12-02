@@ -10,6 +10,8 @@ import { createPinia, setActivePinia } from "pinia";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { createI18n } from "vue-i18n";
 import en from "../../../locales/en.json";
+import * as api from "../../../api";
+import * as toasts from "../../../stores/toasts";
 import type { BookDetail } from "../../../types";
 
 // pdf.js reaches for browser drawing APIs the moment it is imported, and jsdom
@@ -37,6 +39,12 @@ vi.mock("../../../api", () => ({
   listInstalledFonts: vi.fn(async () => []),
 }));
 vi.mock("@wailsio/runtime", () => ({ Events: { On: () => () => {} }, Browser: { OpenURL: async () => {} } }));
+// Only replace reportError; keep the real toast store so child components that
+// use toast.show still work.
+vi.mock("../../../stores/toasts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../stores/toasts")>();
+  return { ...actual, reportError: vi.fn() };
+});
 
 const pdfBook = {
   id: 9,
@@ -60,6 +68,8 @@ beforeEach(() => {
   localStorage.clear();
   setActivePinia(createPinia());
   document.body.innerHTML = "";
+  vi.mocked(toasts.reportError).mockClear();
+  vi.mocked(api.setBookFlag).mockReset().mockResolvedValue(undefined);
 });
 
 async function mountPdf(pinia = createPinia()) {
@@ -440,5 +450,24 @@ describe("PdfView PDF byte cache", () => {
     const second = await mountPdf();
     second.unmount();
     expect((api.sourceBytes as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsAfterFirst);
+  });
+});
+
+// A failed book-flag write must reach the user: the success branch invalidates
+// queries and shows a toast, so silently swallowing the error leaves the UI
+// claiming an action happened when it did not.
+describe("PDF book actions report failures", () => {
+  it("surfaces a failed flag update instead of swallowing it", async () => {
+    const err = new Error("db write failed");
+    vi.mocked(api.setBookFlag).mockRejectedValueOnce(err);
+    const wrapper = await mountPdf();
+    await wrapper.get('button[aria-label="More"]').trigger("click");
+    await flushPromises();
+    const items = wrapper.findAll('[role="menuitem"]');
+    expect(items.length).toBeGreaterThan(2);
+    await items[2].trigger("click"); // menu order: bookmark, favorite, finish, focus
+    await flushPromises();
+    expect(toasts.reportError).toHaveBeenCalledWith(err);
+    wrapper.unmount();
   });
 });

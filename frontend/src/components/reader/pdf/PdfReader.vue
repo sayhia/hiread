@@ -33,11 +33,14 @@ import { cropBox, inkOfPage, type Box, type PageInk } from "../../../lib/pdfCrop
 import { metrics, scrollTo, stepFor } from "../../../lib/reading/position";
 import { captureContext } from "../../../lib/anchor";
 import { highlightBg } from "../../../lib/highlightColors";
+import { safeGet, safeSet, safeSessionGet, safeSessionSet } from "../../../lib/storage";
 import { swallowPageClick } from "../../../composables/reader/useTextReaderInput";
 import { reportError, withUndo } from "../../../stores/toasts";
 import { Browser } from "@wailsio/runtime";
 import Icon from "../../Icon.vue";
 import HighlightPopover from "../../HighlightPopover.vue";
+import PdfControlsBar from "./PdfControlsBar.vue";
+import { copyText } from "../../../lib/clipboard";
 
 // pdf.js ships its worker as a separate module; Vite's ?url import gives a
 // bundled, local URL for it.
@@ -96,7 +99,7 @@ const pageCount = ref(props.book.pageCount);
 const currentPage = ref(props.book.progress.page || 1);
 /** Page scale, persisted per session rather than per book: a reader who zooms
  *  in usually wants that for every PDF they open next. */
-const zoomStored = sessionStorage.getItem("pdfZoom");
+const zoomStored = safeSessionGet("pdfZoom");
 const zoom = ref(Number(zoomStored) || 1);
 /** True while zoom is "whatever fits the window". ± zoom clears it so a
  *  resize (or a trim) does not fight a size the reader chose. */
@@ -108,7 +111,7 @@ let fitted = !zoomStored;
 // geometry rather than by scanning pixels, and one box is used for the whole
 // book — a chapter opening whose text stops halfway down would otherwise be
 // trimmed to its own ink and its type would jump.
-const cropped = ref(localStorage.getItem(`pdfCrop.${props.book.id}`) === "1");
+const cropped = ref(safeGet(`pdfCrop.${props.book.id}`) === "1");
 const crop = ref<Box | null>(null);
 
 /** Work out the box from a spread of pages. Cheap: it is the text's geometry,
@@ -128,7 +131,8 @@ async function measureCrop(): Promise<Box | null> {
       const vp = page.getViewport({ scale: 1 });
       width = vp.width;
       height = vp.height;
-      const ink = inkOfPage(linesFromRuns((await page.getTextContent()).items, n), n);
+      const items = (await page.getTextContent()).items.filter((it): it is Extract<typeof it, { str: string }> => "str" in it);
+      const ink = inkOfPage(linesFromRuns(items, n), n);
       if (ink) inks.push(ink);
     } catch {
       /* a page that will not give up its text says nothing about the margins */
@@ -139,17 +143,32 @@ async function measureCrop(): Promise<Box | null> {
 
 async function setCropped(on: boolean) {
   cropped.value = on;
-  localStorage.setItem(`pdfCrop.${props.book.id}`, on ? "1" : "0");
+  safeSet(`pdfCrop.${props.book.id}`, on ? "1" : "0");
   if (on && !crop.value) crop.value = await measureCrop();
-  const at = currentPage.value;
-  await layoutPages();
-  scrollToPage(at);
+  const prevZoom = zoom.value;
   if (fitted) await fitWidth();
+  // fitWidth() triggers watch(zoom) -> layoutPages() when zoom changes;
+  // only lay out directly if zoom stayed the same.
+  if (zoom.value === prevZoom) {
+    const at = currentPage.value;
+    await layoutPages();
+    scrollToPage(at);
+  }
+}
+
+type PdfDoc = pdfjs.PDFDocumentProxy;
+type PdfPage = pdfjs.PDFPageProxy;
+type PdfViewport = pdfjs.PageViewport;
+interface PdfLinkAnnot {
+  subtype?: string;
+  rect?: number[];
+  url?: string;
+  dest?: unknown;
 }
 
 /** The viewport a page is drawn through: the whole sheet, or the box the book
  *  is trimmed to. */
-function pageViewport(page: any) {
+function pageViewport(page: PdfPage): PdfViewport {
   const vp = page.getViewport({ scale: zoom.value });
   const box = cropped.value ? crop.value : null;
   if (!box) return vp;
@@ -163,7 +182,7 @@ function pageViewport(page: any) {
 }
 
 /** How big a trimmed page is on screen. */
-function pageSize(page: any) {
+function pageSize(page: PdfPage) {
   const vp = page.getViewport({ scale: zoom.value });
   const box = cropped.value ? crop.value : null;
   return box
@@ -171,7 +190,7 @@ function pageSize(page: any) {
     : { width: vp.width, height: vp.height };
 }
 
-const doc = shallowRef<any>(null);
+const doc = shallowRef<PdfDoc | null>(null);
 let renderToken = 0;
 let saveTimer: number | undefined;
 let resolveReady = () => {};
@@ -374,7 +393,7 @@ function tonePage(canvas: HTMLCanvasElement) {
  *  where it was drawn; the spans are transparent, so what the reader sees is
  *  still the page.
  */
-async function drawTextLayer(box: HTMLElement, page: any, viewport: any, token: number) {
+async function drawTextLayer(box: HTMLElement, page: PdfPage, viewport: PdfViewport, token: number) {
   try {
     const content = await page.getTextContent();
     if (token !== renderToken || box.querySelector(".textLayer")) return;
@@ -388,7 +407,7 @@ async function drawTextLayer(box: HTMLElement, page: any, viewport: any, token: 
   }
 }
 
-function annotBox(viewport: { convertToViewportRectangle?: (r: number[]) => number[]; convertToViewportPoint: (x: number, y: number) => number[] }, rect: number[]) {
+function annotBox(viewport: PdfViewport & { convertToViewportRectangle?: (r: number[]) => number[] }, rect: number[]) {
   let x1: number, y1: number, x2: number, y2: number;
   if (typeof viewport.convertToViewportRectangle === "function") {
     [x1, y1, x2, y2] = viewport.convertToViewportRectangle(rect);
@@ -403,7 +422,7 @@ function annotBox(viewport: { convertToViewportRectangle?: (r: number[]) => numb
 }
 
 /** Clickable PDF links (in-page dests and URIs) over the picture. */
-async function drawAnnotLayer(box: HTMLElement, page: { getAnnotations: (o: { intent: string }) => Promise<any[]> }, viewport: any, token: number) {
+async function drawAnnotLayer(box: HTMLElement, page: { getAnnotations: (o: { intent: string }) => Promise<PdfLinkAnnot[]> }, viewport: PdfViewport, token: number) {
   try {
     const annots = await page.getAnnotations({ intent: "display" });
     if (token !== renderToken || box.querySelector(".pdf-links")) return;
@@ -415,9 +434,15 @@ async function drawAnnotLayer(box: HTMLElement, page: { getAnnotations: (o: { in
       if (!rect || rect.length < 4) continue;
       const boxRect = annotBox(viewport, rect);
       if (boxRect.width < 2 || boxRect.height < 2) continue;
+      const safeUrl =
+        typeof a.url === "string"
+          ? a.url.trim().replace(/[\u0000-\u001F\u007F\s]+/g, "")
+          : "";
+      const hasSafeUrl = /^(https?:|mailto:)/i.test(safeUrl);
+      if (!hasSafeUrl && a.dest == null) continue;
       const el = document.createElement("a");
       el.className = "pdf-link";
-      el.href = a.url || "#";
+      el.href = hasSafeUrl ? safeUrl : "#";
       el.style.left = `${boxRect.left}px`;
       el.style.top = `${boxRect.top}px`;
       el.style.width = `${boxRect.width}px`;
@@ -426,8 +451,8 @@ async function drawAnnotLayer(box: HTMLElement, page: { getAnnotations: (o: { in
         ev.preventDefault();
         ev.stopPropagation();
         swallowPageClick();
-        if (a.url) {
-          Browser.OpenURL(a.url).catch(() => {});
+        if (hasSafeUrl) {
+          Browser.OpenURL(safeUrl).catch(() => {});
           return;
         }
         if (a.dest != null) {
@@ -558,8 +583,9 @@ async function backfillMetadata() {
   let author = "";
   try {
     const meta = await pdf.getMetadata();
-    title = String(meta?.info?.Title ?? "").trim();
-    author = String(meta?.info?.Author ?? "").trim();
+    const info = meta?.info as { Title?: unknown; Author?: unknown } | undefined;
+    title = String(info?.Title ?? "").trim();
+    author = String(info?.Author ?? "").trim();
   } catch {
     // Metadata is optional; the file name already stands in for a title.
   }
@@ -578,7 +604,7 @@ async function backfillMetadata() {
 }
 
 /** Rasterize page one at cover size (~400px wide). */
-async function renderCover(pdf: any): Promise<Uint8Array | null> {
+async function renderCover(pdf: PdfDoc): Promise<Uint8Array | null> {
   try {
     const page = await pdf.getPage(1);
     const base = page.getViewport({ scale: 1 });
@@ -771,13 +797,18 @@ function extractText(gentle = false): Promise<PageText> {
     const pages: string[] = [];
     const lines: Line[] = [];
     for (let n = 1; n <= pdf.numPages; n++) {
+      if (!doc.value) {
+        extracting = null;
+        return { pages: [], lines: [] };
+      }
       try {
-        const content = await pdf.getPage(n).then((pg: any) => pg.getTextContent());
+        const content = await pdf.getPage(n).then((pg: PdfPage) => pg.getTextContent());
+        const items = content.items.filter((it): it is Extract<typeof it, { str: string }> => "str" in it);
         // The items are laid-out runs, not lines. How they are joined — and
         // what happens at a line end — decides whether a search finds
         // anything; see joinTextItems.
-        pages.push(joinTextItems(content.items));
-        lines.push(...linesFromRuns(content.items, n));
+        pages.push(joinTextItems(items));
+        lines.push(...linesFromRuns(items, n));
       } catch {
         pages.push("");
       }
@@ -909,7 +940,26 @@ function deletePageHighlight(hl: Highlight) {
   });
 }
 
-defineExpose({ goToPage, pageBy, fitWidth, setZoom, zoom, currentPage, pageCount, search, readingBlocks, cropped, setCropped });
+async function copyCurrentPageText() {
+  const pdf = doc.value;
+  if (!pdf) return;
+  try {
+    const page = await pdf.getPage(currentPage.value || 1);
+    const content = await page.getTextContent();
+    const items = content.items.filter((it): it is Extract<typeof it, { str: string }> => "str" in it);
+    const text = joinTextItems(items).trim();
+    if (!text) {
+      emit("toast", t("reader.pdfNoText"));
+      return;
+    }
+    if (!(await copyText(text))) { throw new Error("copy"); }
+    emit("toast", t("reader.textCopied"));
+  } catch {
+    emit("toast", t("reader.pdfNoText"));
+  }
+}
+
+defineExpose({ goToPage, pageBy, fitWidth, setZoom, zoom, currentPage, pageCount, search, readingBlocks, cropped, setCropped, copyCurrentPageText });
 
 // The reading surface can change while a book is open, and the pages already
 // drawn carry the old one baked in — they are redrawn rather than left behind.
@@ -923,7 +973,7 @@ watch(
 );
 
 watch(zoom, async (z) => {
-  sessionStorage.setItem("pdfZoom", String(z));
+  safeSessionSet("pdfZoom", String(z));
   const at = currentPage.value;
   await layoutPages();
   scrollToPage(at);
@@ -961,7 +1011,9 @@ onBeforeUnmount(() => {
   flushSave();
   extracted = null;
   extracting = null;
-  doc.value?.destroy?.();
+  const d = doc.value as (PdfDoc & { destroy?: () => Promise<void> }) | null;
+  doc.value = null;
+  d?.destroy?.();
 });
 </script>
 
@@ -970,7 +1022,7 @@ onBeforeUnmount(() => {
     <div v-if="failed" class="empty" :style="{ flex: 1 }">
       <div class="glyph"><Icon name="alert" :size="22" /></div>
       <div>{{ t("reader.pdfError") }}</div>
-      <button class="empty-retry" @click="load">
+      <button type="button" class="empty-retry" @click="load">
         <Icon name="refresh" :size="12" />
         {{ t("common.retry") }}
       </button>
@@ -994,72 +1046,22 @@ onBeforeUnmount(() => {
         <div class="pdf-pages" ref="pagesRef" />
       </div>
 
-      <!-- Focus mode hides the bar (opacity 0, pointer-events none). This
-           strip is what the pointer finds first, the way the top chrome
-           has .reader-chrome-hotzone. -->
-      <div v-if="!loading" class="pdf-bar-hotzone" aria-hidden="true" />
-      <!-- A PDF is read by page, so its own bar is where the reading controls
-           live: which page, how big, and moving between them. The chrome above
-           belongs to the book — this belongs to the document. -->
-      <div class="pdf-bar" v-if="!loading">
-        <button
-          class="tb-btn"
-          :disabled="currentPage <= 1"
-          @click="pageBy(-1)"
-          :aria-label="t('reader.prevPage')"
-          :title="t('reader.prevPage')"
-        >
-          <Icon name="chevron-right" :size="14" :style="{ transform: 'rotate(180deg)' }" />
-        </button>
-        <!-- Typing a page number is how anyone gets around a 400-page PDF. -->
-        <span class="pdf-jump">
-          <input
-            class="pdf-jump-input"
-            type="text"
-            inputmode="numeric"
-            :value="currentPage"
-            :aria-label="t('reader.goToPage')"
-            @change="goToPage(Number(($event.target as HTMLInputElement).value))"
-            @keydown.enter="goToPage(Number(($event.target as HTMLInputElement).value))"
-          />
-          <span class="pdf-jump-total">/ {{ pageCount }}</span>
-        </span>
-        <button
-          class="tb-btn"
-          :disabled="currentPage >= pageCount"
-          @click="pageBy(1)"
-          :aria-label="t('reader.nextPage')"
-          :title="t('reader.nextPage')"
-        >
-          <Icon name="chevron-right" :size="14" />
-        </button>
-
-        <span class="pdf-bar-sep" />
-
-        <button class="tb-btn" @click="setZoom(zoom - 0.2)" :aria-label="t('reader.zoomOut')">
-          <Icon name="arrow-down" :size="14" />
-        </button>
-        <span class="pdf-zoom">{{ Math.round(zoom * 100) }}%</span>
-        <button class="tb-btn" @click="setZoom(zoom + 0.2)" :aria-label="t('reader.zoomIn')">
-          <Icon name="arrow-up" :size="14" />
-        </button>
-        <button class="pdf-fit" @click="fitWidth" :title="t('reader.fitWidth')">
-          {{ t("reader.fitWidth") }}
-        </button>
-        <!-- The margins a page carries for paper are half the screen. -->
-        <button
-          :class="['pdf-fit', cropped ? 'on' : '']"
-          @click="setCropped(!cropped)"
-          :title="t('reader.trimMarginsHint')"
-          :aria-pressed="cropped"
-        >
-          {{ t("reader.trimMargins") }}
-        </button>
-        <span v-if="ui.readerShowPage || (ui.readerShowClock && now)" class="pdf-meta">
-          <span v-if="ui.readerShowPage" class="pdf-pageno">{{ t("reader.pageOf", { n: currentPage, total: pageCount }) }}</span>
-          <span v-if="ui.readerShowClock && now">{{ now }}</span>
-        </span>
-      </div>
+      <PdfControlsBar
+        v-if="!loading"
+        :book-id="book.id"
+        :current-page="currentPage"
+        :page-count="pageCount"
+        :zoom="zoom"
+        :cropped="cropped"
+        :show-page="ui.readerShowPage"
+        :clock-text="ui.readerShowClock && now ? now : ''"
+        @page-by="pageBy"
+        @go-to-page="goToPage"
+        @set-zoom="setZoom"
+        @fit-width="fitWidth"
+        @toggle-crop="setCropped(!cropped)"
+        @copy-page="copyCurrentPageText"
+      />
     </template>
     <HighlightPopover
       v-if="pendingHl"

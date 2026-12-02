@@ -186,6 +186,7 @@ function baseUrlPlaceholder(p: Profile): string {
       >
         <div class="ai-prov-row">
           <button
+            type="button"
             class="ai-prov-radio"
             :class="{ on: p.id === activeId }"
             role="radio"
@@ -196,7 +197,7 @@ function baseUrlPlaceholder(p: Profile): string {
           >
             <span class="dot" />
           </button>
-          <button class="ai-prov-info" @click="toggleEdit(p.id)">
+          <button type="button" class="ai-prov-info" @click="toggleEdit(p.id)">
             <span class="ai-prov-name">{{ p.name || t("settings.ai.unnamedProvider") }}</span>
             <span class="ai-prov-meta">
               <span class="ai-prov-badge">{{ providerLabel(p.provider) }}</span>
@@ -206,6 +207,7 @@ function baseUrlPlaceholder(p: Profile): string {
           </button>
           <div class="ai-prov-actions">
             <button
+              type="button"
               class="tb-btn"
               :title="t('settings.ai.editProvider')"
               :aria-label="t('settings.ai.editProvider')"
@@ -214,6 +216,7 @@ function baseUrlPlaceholder(p: Profile): string {
               <Icon :name="editingId === p.id ? 'chevron-down' : 'chevron-right'" :size="14" />
             </button>
             <button
+              type="button"
               class="tb-btn ai-prov-del"
               :title="t('settings.ai.deleteProvider')"
               :aria-label="t('settings.ai.deleteProvider')"
@@ -232,6 +235,7 @@ function baseUrlPlaceholder(p: Profile): string {
               type="text"
               v-model="p.name"
               :placeholder="t('settings.ai.newProviderName')"
+              :aria-label="t('settings.ai.providerName')"
               @blur="onFieldBlur(p, 'name')"
             />
           </label>
@@ -247,6 +251,7 @@ function baseUrlPlaceholder(p: Profile): string {
               type="password"
               v-model="p.apiKey"
               placeholder="sk-…"
+              :aria-label="t('settings.advanced.aiApiKey')"
               @blur="onFieldBlur(p, 'apiKey')"
             />
           </label>
@@ -257,6 +262,7 @@ function baseUrlPlaceholder(p: Profile): string {
               type="text"
               v-model="p.model"
               :placeholder="modelPlaceholder(p)"
+              :aria-label="t('settings.advanced.aiModel')"
               @blur="onFieldBlur(p, 'model')"
             />
           </label>
@@ -267,6 +273,7 @@ function baseUrlPlaceholder(p: Profile): string {
               type="text"
               v-model="p.baseUrl"
               :placeholder="baseUrlPlaceholder(p)"
+              :aria-label="t('settings.advanced.aiBaseUrl')"
               @blur="onFieldBlur(p, 'baseUrl')"
             />
           </label>
@@ -274,7 +281,7 @@ function baseUrlPlaceholder(p: Profile): string {
       </div>
     </div>
 
-    <button class="ai-prov-add" @click="addProfile">
+    <button type="button" class="ai-prov-add" @click="addProfile">
       <Icon name="plus" :size="14" /> {{ t("settings.ai.addProvider") }}
     </button>
   </div>

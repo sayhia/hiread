@@ -21,6 +21,7 @@ import { useUi } from "../../../stores/ui";
 import { useDismiss } from "../../../composables/useDismiss";
 import { useFocusTrap } from "../../../composables/useFocusTrap";
 import { swallowPageClick } from "../../../composables/reader/useTextReaderInput";
+import { safeGet, safeSet } from "../../../lib/storage";
 import {
   groupsFor,
   settingsFor,
@@ -59,8 +60,8 @@ function tabOrFirst(want: string | null): SettingGroup {
   const g = groups.value;
   return g.includes(want as SettingGroup) ? (want as SettingGroup) : (g[0] ?? "page");
 }
-const tab = ref<SettingGroup>(tabOrFirst(localStorage.getItem(TAB_KEY)));
-watch(tab, (g) => localStorage.setItem(TAB_KEY, g));
+const tab = ref<SettingGroup>(tabOrFirst(safeGet(TAB_KEY)));
+watch(tab, (g) => safeSet(TAB_KEY, g));
 watch(
   () => groups.value.join(),
   () => {
@@ -98,6 +99,63 @@ function onTabKey(e: KeyboardEvent) {
 }
 
 const PRESETS = ["day", "comfort", "night"] as const;
+
+// Editorial layout presets inspired by Shiguang Reader (精装 / 杂志 / 极简)
+const EDITORIAL_PRESETS = [
+  {
+    id: "hardcover",
+    labelKey: "reader.type.editorialHardcover",
+    patch: {
+      readerOrientation: "horizontal" as const,
+      readerTypeset: "book" as const,
+      readerJustify: true,
+      readerDropCap: "double" as const,
+      readerTexture: "grain" as const,
+      readerColumns: 1 as const,
+      readerWidth: 660,
+    },
+  },
+  {
+    id: "magazine",
+    labelKey: "reader.type.editorialMagazine",
+    patch: {
+      readerOrientation: "horizontal" as const,
+      readerTypeset: "modern" as const,
+      readerJustify: false,
+      readerDropCap: "off" as const,
+      readerColumns: 2 as const,
+      readerWidth: 760,
+    },
+  },
+  {
+    id: "minimal",
+    labelKey: "reader.type.editorialMinimal",
+    patch: {
+      readerOrientation: "horizontal" as const,
+      readerTypeset: "web" as const,
+      readerJustify: false,
+      readerDropCap: "off" as const,
+      readerTexture: "none" as const,
+      readerColumns: 1 as const,
+      readerLeading: 34,
+    },
+  },
+] as const;
+
+const activeEditorial = computed(() => {
+  if (ui.readerOrientation !== "horizontal") return null;
+  if (ui.readerTypeset === "book" && ui.readerJustify && ui.readerDropCap === "double") return "hardcover";
+  if (ui.readerTypeset === "modern" && ui.readerColumns === 2) return "magazine";
+  if (ui.readerTypeset === "web" && !ui.readerJustify && ui.readerTexture === "none" && ui.readerColumns === 1) return "minimal";
+  return null;
+});
+
+function applyEditorialPreset(patch: Record<string, string | number | boolean>) {
+  for (const [k, v] of Object.entries(patch)) {
+    ui.setReading(k as Parameters<typeof ui.setReading>[0], v as never);
+  }
+}
+
 const activePreset = computed(() =>
   matchingReadingPreset({
     theme: ui.theme,
@@ -136,14 +194,20 @@ const isDefault = computed(() => ui.isReadingDefault("book"));
     :aria-label="t('reading.title')"
   >
     <header class="rp-head">
-      <strong>{{ t("reading.title") }}</strong>
-      <button class="rp-close" @click="onClose" :aria-label="t('common.close')">
+      <div class="rp-head-left">
+        <strong>{{ t("reading.title") }}</strong>
+        <span v-if="!isPdf" class="rp-metrics-pill" aria-hidden="true">
+          {{ ui.readerSize }}px · {{ ui.readerLeading }}px
+        </span>
+      </div>
+      <button type="button" class="rp-close" @click="onClose" :aria-label="t('common.close')">
         <Icon name="x" :size="14" />
       </button>
     </header>
 
     <div v-if="groups.length > 1" class="rp-tabs" role="tablist" @keydown="onTabKey">
       <button
+        type="button"
         v-for="g in groups"
         :key="g"
         role="tab"
@@ -187,6 +251,35 @@ const isDefault = computed(() => ui.isReadingDefault("book"));
         </div>
       </div>
 
+      <div v-if="tab === 'layout' && !isPdf" class="rp-row rp-editorial-row">
+        <span class="rp-row-label">{{ t("reader.type.editorialPresets") }}</span>
+        <div class="rp-editorial-pills" role="group" :aria-label="t('reader.type.editorialPresets')">
+          <button
+            v-for="ep in EDITORIAL_PRESETS"
+            :key="ep.id"
+            type="button"
+            class="rp-editorial-btn"
+            :class="{ on: activeEditorial === ep.id }"
+            :aria-pressed="activeEditorial === ep.id"
+            @click="applyEditorialPreset(ep.patch)"
+          >
+            {{ t(ep.labelKey) }}
+          </button>
+        </div>
+      </div>
+
+      <div
+        v-if="tab === 'type' && !isPdf"
+        class="rp-live-preview"
+        :style="{
+          fontSize: `${Math.min(22, Math.max(13, ui.readerSize - 1))}px`,
+          lineHeight: `${Math.min(1.9, Math.max(1.3, ui.readerLeading / Math.max(12, ui.readerSize)))}`,
+          letterSpacing: `${ui.readerTracking}px`,
+        }"
+      >
+        {{ t("reader.type.preview") }}
+      </div>
+
       <ReadingControl v-for="s in rows" :key="s.key" :setting="s" mode="compact" />
 
       <div v-if="tab === 'page'" class="rs-row rs-compact">
@@ -217,15 +310,22 @@ const isDefault = computed(() => ui.isReadingDefault("book"));
         <input
           type="checkbox"
           class="rs-switch"
+          :aria-label="t('reading.perBook')"
           :checked="ui.perBook"
           @change="ui.setPerBook(bookId, ($event.target as HTMLInputElement).checked)"
         />
       </label>
       <div class="rp-foot-acts">
-        <button class="rp-reset" :disabled="isDefault" @click="ui.resetReading('book')">
+        <button
+          type="button"
+          class="rp-reset"
+          :class="{ modified: !isDefault }"
+          :disabled="isDefault"
+          @click="ui.resetReading('book')"
+        >
           {{ t("reading.reset") }}
         </button>
-        <button class="rp-more" @click="onOpenSettings">
+        <button type="button" class="rp-more" @click="onOpenSettings">
           <Icon name="settings" :size="13" />
           {{ t("reading.more") }}
         </button>

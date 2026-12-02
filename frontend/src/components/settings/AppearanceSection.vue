@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// Appearance: UI language, theme + dark shade, accent, density / list style,
-// and detail toggles.
+// Appearance: UI language, theme + dark shade, accent, curated studio presets,
+// density / list style, and detail toggles.
 
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
@@ -16,10 +16,6 @@ import SettingsSegmented from "./SettingsSegmented.vue";
 const { t, locale } = useI18n();
 const ui = useUi();
 
-// Swatches render from the SAME palette App.vue applies (lib/accents.ts) —
-// a hardcoded hex copy here once drifted from the applied colours. Theme-aware
-// so the swatch previews the exact value the current theme will use.
-// Six curated presets; anything else lives behind the custom wheel swatch.
 const ACCENT_OPTIONS = [
   { value: "azure",     labelKey: "settings.appearance.accentAzure" },
   { value: "cyan",      labelKey: "settings.appearance.accentCyan" },
@@ -37,6 +33,52 @@ const accents = computed(() =>
     label: t(o.labelKey),
   })),
 );
+
+interface StudioPreset {
+  id: string;
+  labelKey: string;
+  theme: Theme;
+  darkShade?: DarkShade;
+  accent: Accent;
+  bg: string;
+  dot: string;
+}
+
+const STUDIO_PRESETS: StudioPreset[] = [
+  { id: "ivory", labelKey: "settings.appearance.presetIvory", theme: "light", accent: "azure", bg: "#f9f8f4", dot: ACCENTS.azure.accent },
+  { id: "midnight", labelKey: "settings.appearance.presetMidnight", theme: "dark", darkShade: "dimmer", accent: "indigo", bg: "#141824", dot: ACCENTS.indigo.dAccent },
+  { id: "sage", labelKey: "settings.appearance.presetSage", theme: "light", accent: "emerald", bg: "#f2f7f4", dot: ACCENTS.emerald.accent },
+  { id: "dusk", labelKey: "settings.appearance.presetDusk", theme: "dark", darkShade: "default", accent: "amber", bg: "#1d1a16", dot: ACCENTS.amber.dAccent },
+];
+
+function applyStudioPreset(p: StudioPreset) {
+  ui.setTheme(p.theme);
+  if (p.darkShade) ui.setDarkShade(p.darkShade);
+  ui.setAccent(p.accent);
+}
+
+function isPresetActive(p: StudioPreset): boolean {
+  if (ui.theme !== p.theme || ui.accent !== p.accent) return false;
+  if (p.theme === "dark" && p.darkShade && ui.darkShade !== p.darkShade) return false;
+  return true;
+}
+
+const isAppearanceCustom = computed(
+  () =>
+    ui.theme !== "light" ||
+    ui.darkShade !== "default" ||
+    ui.accent !== "azure" ||
+    ui.density !== "cozy" ||
+    ui.viewMode !== "grid",
+);
+
+function resetAppearance(): void {
+  ui.setTheme("light");
+  ui.setDarkShade("default");
+  ui.setAccent("azure");
+  ui.setDensity("cozy");
+  ui.setViewMode("grid");
+}
 </script>
 
 <template>
@@ -57,7 +99,17 @@ const accents = computed(() =>
   </div>
 
   <div class="settings-group">
-    <h3 class="settings-group-title">{{ t("settings.appearance.theme") }}</h3>
+    <div class="s-appearance-head">
+      <h3 class="settings-group-title">{{ t("settings.appearance.theme") }}</h3>
+      <button
+        v-if="isAppearanceCustom"
+        type="button"
+        class="s-appearance-reset"
+        @click="resetAppearance"
+      >
+        {{ t("settings.reading.reset") }}
+      </button>
+    </div>
     <SettingsRow
       :label="t('settings.appearance.appearance')"
       :desc="t('settings.appearance.appearanceDesc')"
@@ -97,6 +149,7 @@ const accents = computed(() =>
     >
       <div class="s-swatches" role="group">
         <button
+          type="button"
           v-for="a in accents"
           :key="a.value"
           class="s-swatch"
@@ -107,9 +160,6 @@ const accents = computed(() =>
           :aria-pressed="ui.accent === a.value"
           @click="ui.setAccent(a.value as Accent)"
         />
-        <!-- Custom: a hue-wheel swatch whose centre shows the current pick.
-             The native colour input covers the whole swatch; @input streams
-             while dragging in the picker, so the app live-previews the hue. -->
         <label
           class="s-swatch s-swatch-custom"
           :class="{ on: ui.accent === 'custom' }"
@@ -126,6 +176,36 @@ const accents = computed(() =>
         </label>
       </div>
     </SettingsRow>
+    <SettingsRow
+      :label="t('settings.appearance.studioPresets')"
+      :desc="t('settings.appearance.studioPresetsDesc')"
+    >
+      <div class="s-studio-presets" role="group" :aria-label="t('settings.appearance.studioPresets')">
+        <button
+          v-for="p in STUDIO_PRESETS"
+          :key="p.id"
+          type="button"
+          class="s-studio-preset-btn"
+          :class="{ on: isPresetActive(p) }"
+          :aria-pressed="isPresetActive(p)"
+          @click="applyStudioPreset(p)"
+        >
+          <span class="s-preset-swatch" :style="{ background: p.bg }">
+            <span class="s-preset-dot" :style="{ background: p.dot }" />
+          </span>
+          <span>{{ t(p.labelKey) }}</span>
+        </button>
+      </div>
+    </SettingsRow>
+    <div class="s-theme-preview" aria-hidden="true">
+      <div class="s-theme-preview-head">
+        <span class="s-theme-preview-badge">{{ t("app.name") }}</span>
+        <span class="s-theme-preview-pill">{{ ui.resolvedTheme.toUpperCase() }} · {{ ui.accent.toUpperCase() }} · {{ ui.density.toUpperCase() }}</span>
+      </div>
+      <div class="s-theme-preview-bar">
+        <span class="s-theme-preview-bar-fill" />
+      </div>
+    </div>
   </div>
 
   <div class="settings-group">

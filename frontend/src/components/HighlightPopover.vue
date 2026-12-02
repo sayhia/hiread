@@ -13,15 +13,26 @@
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import * as api from "../api";
-import { reportError } from "../stores/toasts";
+import { reportError, toast } from "../stores/toasts";
 import { clampAxis } from "../lib/viewport";
 import { HIGHLIGHT_COLORS } from "../lib/highlightColors";
+import {
+  HIGHLIGHT_STYLES,
+  getHighlightStyle,
+  getLastHighlightStyle,
+  setHighlightStyle,
+  setLastHighlightStyle,
+  type HighlightStyle,
+} from "../lib/highlightStyles";
 import { swallowPageClick } from "../composables/reader/useTextReaderInput";
 import { useFocusTrap } from "../composables/useFocusTrap";
 import { modCombo } from "../lib/platform";
 import { useUi } from "../stores/ui";
 import type { Highlight } from "../types";
 import Icon from "./Icon.vue";
+import QuoteCardModal from "./QuoteCardModal.vue";
+import { copyText } from "../lib/clipboard";
+import { safeGet, safeSet } from "../lib/storage";
 
 const props = defineProps<{
   /** Present when editing an existing highlight. */
@@ -51,18 +62,17 @@ const isCreating = !!props.pending;
 // Existing highlight: seed from props.hl. Create: start blank.
 const note = ref(props.hl?.note ?? "");
 function lastHlColor(): string {
-  try {
-    const v = localStorage.getItem("hlColor");
-    if (v && HIGHLIGHT_COLORS.some((c) => c.key === v)) return v;
-  } catch {
-    /* private mode */
-  }
+  const v = safeGet("hlColor");
+  if (v && HIGHLIGHT_COLORS.some((c) => c.key === v)) return v;
   return "yellow";
 }
 
 // Which swatch is "current" — for existing, it's the highlight's stored
 // colour; for create-mode we reuse the last pick.
 const chosenColor = ref<string>(props.hl?.color ?? lastHlColor());
+const chosenStyle = ref<HighlightStyle>(
+  props.hl ? getHighlightStyle(props.hl.id) : getLastHighlightStyle(),
+);
 const place = ref({ left: props.x, top: props.y });
 // Once we've committed a create-mode session (outside-click / Done / ⌘⏎),
 // don't fire onCreate a second time from an outside-click during the async
@@ -101,15 +111,19 @@ onMounted(() => {
 watch([() => props.x, () => props.y], measure);
 
 // Existing-highlight save: PUT the note if it changed.
+let savingExisting = false;
 const saveExisting = async () => {
-  if (!props.hl) return;
+  if (!props.hl || savingExisting) return;
   const current = note.value;
   if (current !== props.hl.note) {
+    savingExisting = true;
     try {
       await api.updateHighlightNote(props.hl.id, current);
       props.onChanged?.();
     } catch (e) {
       reportError(e);
+    } finally {
+      savingExisting = false;
     }
   }
   props.onClose();
@@ -133,11 +147,7 @@ const save = () => (isCreating ? saveCreate() : saveExisting());
 // Colour click: existing mode = live recolour via API; create mode = just
 // remembers the choice, real persist happens on save.
 function rememberColor(color: string) {
-  try {
-    localStorage.setItem("hlColor", color);
-  } catch {
-    /* private mode */
-  }
+  safeSet("hlColor", color);
 }
 
 const pickColor = async (color: string) => {
@@ -150,6 +160,21 @@ const pickColor = async (color: string) => {
     } catch (e) {
       reportError(e);
     }
+  }
+};
+
+const pickStyle = (style: HighlightStyle) => {
+  chosenStyle.value = style;
+  if (props.hl) {
+    setHighlightStyle(props.hl.id, style);
+    document
+      .querySelectorAll<HTMLElement>(`mark[data-hl="${props.hl.id}"]`)
+      .forEach((m) => {
+        m.dataset.hlStyle = style;
+      });
+    props.onChanged?.();
+  } else {
+    setLastHighlightStyle(style);
   }
 };
 
@@ -174,6 +199,7 @@ const onDown = (e: MouseEvent) => {
   else save();
 };
 const onKey = (e: KeyboardEvent) => {
+  if (e.isComposing) return;
   if (e.key === "Escape") {
     // Create-mode Escape: cancel the pending create. Existing-mode Escape:
     // close without saving the note edit. Both call onClose without side
@@ -206,6 +232,70 @@ onBeforeUnmount(() => {
 // The quote to display: existing highlight's stored quote, or the pending
 // selection's captured text.
 const displayQuote = props.hl?.quote ?? props.pending?.quote ?? "";
+
+const copied = ref(false);
+let copiedTimer = 0;
+onBeforeUnmount(() => window.clearTimeout(copiedTimer));
+
+async function copyQuote() {
+  if (!displayQuote) return;
+  try {
+    if (!(await copyText(displayQuote))) { throw new Error("copy"); }
+    copied.value = true;
+    toast.show(t("highlights.quoteCopied"));
+    window.clearTimeout(copiedTimer);
+    copiedTimer = window.setTimeout(() => (copied.value = false), 1500);
+  } catch {
+    /* ignore clipboard rejection */
+  }
+}
+
+async function copyQuoteAndNote() {
+  if (!displayQuote) return;
+  const trimmed = note.value.trim();
+  const payload = trimmed ? `${displayQuote}\n\n— ${trimmed}` : displayQuote;
+  try {
+    if (!(await copyText(payload))) { throw new Error("copy"); }
+    toast.show(t("highlights.quoteAndNoteCopied"));
+  } catch {
+    toast.error(t("common.copyFailed"));
+  }
+}
+
+const noteStarters = [
+  { key: "highlights.starterInsight" },
+  { key: "highlights.starterQuestion" },
+  { key: "highlights.starterAction" },
+] as const;
+
+function insertNoteStarter(key: string) {
+  const prefix = t(key);
+  note.value = note.value.trim() ? `${note.value.trimEnd()}\n${prefix}` : prefix;
+  const ta = noteEl.value;
+  if (ta) {
+    ta.focus();
+    const len = note.value.length;
+    ta.setSelectionRange(len, len);
+  }
+}
+
+const showQuoteCard = ref(false);
+const cardBookTitle = ref("");
+function openQuoteCard() {
+  if (!displayQuote) return;
+  cardBookTitle.value =
+    document.querySelector(".reader-tb-book")?.textContent?.trim() || t("app.name");
+  showQuoteCard.value = true;
+}
+
+function askAiAboutQuote() {
+  if (!displayQuote) return;
+  committed = true;
+  swallowPageClick();
+  const prompt = t("highlights.askAiPrompt", { quote: displayQuote });
+  props.onClose();
+  ui.requestAi(prompt, "ask");
+}
 </script>
 
 <template>
@@ -224,6 +314,7 @@ const displayQuote = props.hl?.quote ?? props.pending?.quote ?? "";
         <button
           v-for="c in HIGHLIGHT_COLORS"
           :key="c.key"
+          type="button"
           :class="['hl-swatch', chosenColor === c.key ? 'active' : '']"
           :style="{ background: c.swatch }"
           :title="t(`highlights.color.${c.key}`)"
@@ -233,26 +324,106 @@ const displayQuote = props.hl?.quote ?? props.pending?.quote ?? "";
           @click="pickColor(c.key)"
         />
       </div>
-      <textarea
-        ref="noteEl"
-        class="hl-note-input"
-        :placeholder="t('highlights.notePlaceholder')"
-        v-model="note"
-      />
+      <div class="hl-style-row" role="radiogroup" :aria-label="t('highlights.styleLabel')">
+        <button
+          v-for="st in HIGHLIGHT_STYLES"
+          :key="st"
+          type="button"
+          class="hl-style-btn"
+          :class="[st, { active: chosenStyle === st }]"
+          role="radio"
+          :aria-checked="chosenStyle === st"
+          @click="pickStyle(st)"
+        >
+          <span class="hl-style-sample" :data-style="st">A</span>
+          <span>{{ t(`highlights.style.${st}`) }}</span>
+        </button>
+      </div>
+      <div class="hl-note-starters">
+        <button
+          v-for="s in noteStarters"
+          :key="s.key"
+          type="button"
+          class="hl-starter-chip"
+          @click="insertNoteStarter(s.key)"
+        >
+          {{ t(s.key).replace(/[:：]\s*$/, '') }}
+        </button>
+      </div>
+      <div class="hl-note-wrap">
+        <textarea
+          ref="noteEl"
+          class="hl-note-input"
+          :placeholder="t('highlights.notePlaceholder')"
+          :aria-label="t('highlights.notePlaceholder')"
+          v-model="note"
+        />
+        <span v-if="note.trim().length > 0" class="hl-note-count">
+          {{ t("reader.chapterChars", { n: note.trim().length }) }}
+        </span>
+      </div>
       <div class="hl-popover-actions">
         <button
           v-if="!isCreating"
+          type="button"
           class="s-btn ghost danger"
           :title="t('common.delete')"
+          :aria-label="t('common.delete')"
           @click="remove"
         >
           <Icon name="trash" :size="12" />
         </button>
-        <button class="hl-done" @click="save">
+        <button
+          type="button"
+          class="s-btn ghost hl-act-btn"
+          :class="{ copied }"
+          :title="copied ? t('highlights.quoteCopied') : t('highlights.copyQuote')"
+          :aria-label="t('highlights.copyQuote')"
+          @click="copyQuote"
+        >
+          <Icon :name="copied ? 'check' : 'copy'" :size="12" />
+        </button>
+        <button
+          v-if="note.trim().length > 0"
+          type="button"
+          class="s-btn ghost hl-act-btn hl-copy-both-btn"
+          :title="t('highlights.copyQuoteAndNote')"
+          :aria-label="t('highlights.copyQuoteAndNote')"
+          @click="copyQuoteAndNote"
+        >
+          <Icon name="text" :size="12" />
+        </button>
+        <button
+          type="button"
+          class="s-btn ghost hl-act-btn hl-card-btn"
+          :title="t('cards.quoteTitle')"
+          :aria-label="t('cards.quoteTitle')"
+          @click="openQuoteCard"
+        >
+          <Icon name="book" :size="12" />
+        </button>
+        <button
+          type="button"
+          class="s-btn ghost hl-act-btn hl-ask-ai-btn"
+          :title="t('highlights.askAi')"
+          :aria-label="t('highlights.askAi')"
+          @click="askAiAboutQuote"
+        >
+          <Icon name="sparkle" :size="12" />
+          <span>{{ t("highlights.askAi") }}</span>
+        </button>
+        <button type="button" class="hl-done" @click="save">
           <span>{{ t("common.done") }}</span>
           <kbd class="hl-kbd" aria-hidden="true">{{ modCombo("⏎") }}</kbd>
         </button>
       </div>
     </div>
   </Teleport>
+  <QuoteCardModal
+    v-if="showQuoteCard"
+    :quote="displayQuote"
+    :note="note"
+    :book-title="cardBookTitle"
+    @close="showQuoteCard = false"
+  />
 </template>

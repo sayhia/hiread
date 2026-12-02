@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,9 +38,10 @@ func (s *FontService) ListInstalled() ([]db.InstalledFont, error) {
 // AddCustomFont downloads an arbitrary open-source font by URL (e.g. a GitHub
 // release asset), letting users add fonts beyond the curated catalog. The id is
 // derived from the URL so re-adding the same URL updates in place.
-func (s *FontService) AddCustomFont(ctx context.Context, url, family, axis, streamID string) error {
-	url = strings.TrimSpace(url)
-	if !strings.HasPrefix(url, "https://") {
+func (s *FontService) AddCustomFont(ctx context.Context, rawURL, family, axis, streamID string) error {
+	rawURL = strings.TrimSpace(rawURL)
+	u, err := url.Parse(rawURL)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || strings.TrimSpace(u.Host) == "" {
 		return apperr.Code("fontBadURL")
 	}
 	// An empty family is fine: fetch auto-detects it from the downloaded file
@@ -48,9 +50,9 @@ func (s *FontService) AddCustomFont(ctx context.Context, url, family, axis, stre
 	if axis != "ui" && axis != "reader" {
 		axis = "both"
 	}
-	sum := sha256.Sum256([]byte(url))
+	sum := sha256.Sum256([]byte(rawURL))
 	id := "custom-" + hex.EncodeToString(sum[:])[:10]
-	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(url), "."))
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(u.Path), "."))
 	switch ext {
 	case "woff2", "woff", "ttf", "otf":
 	default:
@@ -58,8 +60,8 @@ func (s *FontService) AddCustomFont(ctx context.Context, url, family, axis, stre
 	}
 	return s.fetch(ctx, db.InstalledFont{
 		ID: id, Family: family, Label: family, Category: "sans",
-		Axis: axis, License: "custom", Source: url, Ext: ext,
-	}, url, streamID)
+		Axis: axis, License: "custom", Source: rawURL, Ext: ext,
+	}, rawURL, streamID)
 }
 
 // DeleteFont removes a downloaded font's record and file.
@@ -70,6 +72,16 @@ func (s *FontService) DeleteFont(id string) error {
 	}
 	if base := fonts.SafeBasename(file); base != "" {
 		_ = os.Remove(filepath.Join(s.app.DataDir(), "fonts", base))
+	}
+	return nil
+}
+
+// fontRedirectPolicy keeps a font download on HTTPS even when the source
+// server redirects. AddCustomFont only validates the initial URL; without this
+// an https asset could be downgraded to plaintext http by a redirect.
+func fontRedirectPolicy(req *http.Request, _ []*http.Request) error {
+	if !strings.EqualFold(req.URL.Scheme, "https") {
+		return apperr.Code("fontBadURL")
 	}
 	return nil
 }
@@ -104,7 +116,11 @@ func (s *FontService) fetch(ctx context.Context, meta db.InstalledFont, url, str
 	if err != nil {
 		return fail(apperr.Wrap("network", err))
 	}
-	resp, err := s.app.HTTP().Do(req)
+	// Copy the shared client so this policy does not change the behavior of the
+	// AI, translation or update requests that reuse the same client.
+	client := *s.app.HTTP()
+	client.CheckRedirect = fontRedirectPolicy
+	resp, err := client.Do(req)
 	if err != nil {
 		return fail(apperr.Wrap("network", err))
 	}

@@ -67,6 +67,11 @@ type SwatchEntry = Extract<MenuEntry, { swatches: unknown }>;
 type ItemEntry = Extract<MenuEntry, { label: string }>;
 const isSeparator = (it: MenuEntry): it is SeparatorEntry => "separator" in it;
 const isSwatches = (it: MenuEntry): it is SwatchEntry => "swatches" in it;
+
+function activateItem(it: ItemEntry) {
+  it.onClick();
+  props.onClose();
+}
 </script>
 
 <template>
@@ -84,6 +89,7 @@ const isSwatches = (it: MenuEntry): it is SwatchEntry => "swatches" in it;
 
       <div v-else-if="isSwatches(it)" class="ctx-swatches">
         <button
+          type="button"
           v-for="sw in (it as SwatchEntry).swatches"
           :key="sw.value"
           :class="['ctx-swatch', sw.value === (it as SwatchEntry).current ? 'on' : '']"
@@ -98,11 +104,12 @@ const isSwatches = (it: MenuEntry): it is SwatchEntry => "swatches" in it;
 
       <div
         v-else
-        class="ctx-item"
+        :class="['ctx-item', { danger: (it as ItemEntry).danger }]"
         role="menuitem"
         :tabindex="-1"
-        :style="(it as ItemEntry).danger ? { color: 'oklch(0.55 0.17 28)' } : undefined"
-        @click="(it as ItemEntry).onClick(); onClose()"
+        @click="activateItem(it as ItemEntry)"
+        @keydown.enter.prevent="activateItem(it as ItemEntry)"
+        @keydown.space.prevent="activateItem(it as ItemEntry)"
       >
         <span class="ctx-ico">
           <Icon v-if="(it as ItemEntry).icon" :name="(it as ItemEntry).icon!" :size="13" />

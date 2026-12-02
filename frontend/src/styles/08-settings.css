@@ -1,0 +1,1489 @@
+/* ====== Settings ====== */
+.settings-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--veil);
+  backdrop-filter: blur(8px);
+  z-index: 150;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: cp-in .15s ease;
+}
+.settings-window {
+  width: 920px;
+  height: 640px;
+  max-width: 92vw;
+  max-height: 90vh;
+  background: var(--sheet);
+  border-radius: 18px;
+  border: 1px solid var(--hair-strong);
+  box-shadow: var(--shadow-modal), var(--shadow-ring);
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  overflow: hidden;
+  animation: cp-pop .2s cubic-bezier(.22,.61,.36,1);
+  position: relative;
+}
+
+.settings-sidebar {
+  background: var(--panel);
+  border-right: 1px solid var(--hair);
+  display: flex;
+  flex-direction: column;
+  padding: 16px 10px;
+}
+.settings-sidebar-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+  padding: 4px 10px 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.settings-sidebar-title .badge {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted-2);
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--paper);
+  border: 1px solid var(--hair);
+  font-family: var(--mono);
+}
+.settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-2);
+  cursor: pointer;
+  margin: 2px 0;
+  user-select: none;
+  transition: background .14s ease, color .14s ease;
+  position: relative;
+  width: 100%;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+}
+.settings-nav-item:hover { background: var(--hover); color: var(--ink); }
+.settings-nav-item.active {
+  background: var(--sheet);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow-raise), 0 0 0 1px var(--hair);
+}
+[data-theme="dark"] .settings-nav-item.active {
+  background: var(--panel-2);
+}
+.settings-nav-item.active::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  background: var(--accent);
+  border-radius: 999px;
+}
+.settings-nav-item .nav-ico {
+  width: 20px; height: 20px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent-contrast);
+  flex-shrink: 0;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+}
+.settings-nav-spacer { flex: 1; }
+.settings-version {
+  padding: 8px 12px 4px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  /* Grid items default to min-width:auto and won't shrink below their content.
+     Without this, a long nowrap line blows the
+     1fr column past the window edge, where .settings-window's overflow:hidden
+     clips the inputs and action buttons. */
+  min-width: 0;
+  position: relative;
+}
+.settings-header {
+  display: flex;
+  align-items: center;
+  padding: 18px 28px 14px;
+  border-bottom: 1px solid var(--hair);
+  flex-shrink: 0;
+}
+.settings-header h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.settings-section-index {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px;
+  margin-right: 10px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border: 1px solid color-mix(in oklch, var(--accent) 22%, transparent);
+  flex-shrink: 0;
+}
+.settings-header .sub {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+  padding-right: 42px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings-close {
+  position: absolute;
+  top: 14px; right: 16px;
+  width: 28px; height: 28px;
+  background: none;
+  border: 0;
+  border-radius: 7px;
+  color: var(--muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2;
+}
+.settings-close:hover { background: var(--hover); color: var(--ink); }
+
+.settings-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 22px var(--list-px) 60px;
+}
+
+.settings-group {
+  background: var(--panel);
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow-raise);
+  transition: border-color .14s ease, box-shadow .14s ease;
+}
+[data-theme="dark"] .settings-group {
+  background: var(--panel-2);
+  border-color: var(--hair-strong);
+}
+.settings-group-title {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+  margin: 0 0 10px;
+}
+/* ── Settings → Reading (hero preview + paper / presets) ─────────────────── */
+.reading-settings { display: flex; flex-direction: column; gap: 4px; }
+/* Collapsible group header: a full-width button wrapping a chevron + the group
+   title, so an advanced group (AI tuning) can fold away by default. */
+.settings-collapse-head {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  margin: 0 0 12px; padding: 0;
+  background: none; border: none; cursor: pointer; text-align: left;
+}
+.settings-collapse-head .settings-group-title { margin: 0; }
+.settings-collapse-head svg { color: var(--muted); flex: none; transition: color .12s; }
+.settings-collapse-head:hover .settings-group-title,
+.settings-collapse-head:hover svg { color: var(--ink-2); }
+/* AI provider profiles: a card list. Radio = active provider; a card expands
+   inline for editing; a dashed button adds one. */
+.ai-prov-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.ai-prov-card {
+  border: 1px solid var(--hair-strong); border-radius: 14px;
+  background: var(--sheet); overflow: hidden;
+  box-shadow: var(--shadow-raise);
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+[data-theme="dark"] .ai-prov-card {
+  background: var(--panel-2);
+}
+.ai-prov-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--accent) 24%, transparent), var(--shadow-raise);
+}
+.ai-prov-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; }
+.ai-prov-radio {
+  flex: none; width: 18px; height: 18px; padding: 0; border-radius: 50%;
+  border: 2px solid var(--hair-strong); background: none; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: border-color .12s;
+}
+.ai-prov-radio:hover, .ai-prov-radio.on { border-color: var(--accent); }
+.ai-prov-radio .dot {
+  width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
+  transform: scale(0); transition: transform .12s;
+}
+.ai-prov-radio.on .dot { transform: scale(1); }
+.ai-prov-info {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;
+  background: none; border: none; cursor: pointer; text-align: left; padding: 0;
+}
+.ai-prov-name {
+  font-size: 13.5px; font-weight: 600; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ai-prov-meta { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); min-width: 0; }
+.ai-prov-badge {
+  font-family: var(--mono); font-size: 10px; letter-spacing: 0.04em;
+  padding: 1px 6px; border-radius: 5px; background: var(--hover); color: var(--ink-2);
+}
+.ai-prov-model { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-prov-nokey { color: var(--danger, #e5484d); white-space: nowrap; }
+.ai-prov-actions { flex: none; display: flex; gap: 2px; }
+.ai-prov-del:hover { color: var(--danger, #e5484d); }
+.ai-prov-edit {
+  display: flex; flex-direction: column; gap: 12px;
+  padding: 12px; border-top: 1px solid var(--hair); background: var(--panel-2);
+}
+.ai-prov-field { display: flex; flex-direction: column; gap: 5px; }
+.ai-prov-field > span { font-size: 11.5px; color: var(--muted); }
+.ai-prov-field .s-text-input, .ai-prov-field .s-select { width: 100%; }
+.ai-prov-hint { font-size: 11px; color: var(--muted); line-height: 1.4; }
+.ai-prov-empty { color: var(--muted); font-size: 12.5px; margin: 0 0 10px; }
+.ai-prov-add {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 16px; border-radius: 999px;
+  border: 1px dashed var(--hair-strong); background: none; color: var(--ink-2);
+  font: inherit; font-size: 12.5px; cursor: pointer;
+  transition: border-color .12s, color .12s, background .12s;
+}
+.ai-prov-add:hover { border-color: var(--accent); color: var(--ink); background: var(--hover); }
+.ai-prov-add svg { color: var(--accent); }
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--hair);
+  gap: 16px;
+}
+.settings-row:last-child { border-bottom: 0; }
+.settings-row-text {
+  flex: 1;
+  min-width: 0;
+}
+.settings-row-label {
+  font-size: 13.5px;
+  color: var(--ink);
+  font-weight: 500;
+  margin-bottom: 2px;
+}
+.settings-row-desc {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.settings-row-control {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Toggle */
+.s-toggle {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 38px;
+  height: 22px;
+  background: var(--hair-strong);
+  border-radius: 999px;
+  position: relative;
+  border: 0;
+  cursor: pointer;
+  transition: background .18s ease, box-shadow .18s ease;
+  flex-shrink: 0;
+}
+.s-toggle::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  background: #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22), 0 1px 1px rgba(0, 0, 0, 0.12);
+  transition: transform .2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.s-toggle:checked {
+  background: var(--accent);
+}
+.s-toggle:checked::before {
+  transform: translateX(16px);
+}
+[data-theme="dark"] .s-toggle {
+  background: rgba(255, 255, 255, 0.18);
+}
+[data-theme="dark"] .s-toggle:checked {
+  background: var(--accent);
+}
+
+/* Select */
+.s-select {
+  appearance: none;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--ink);
+  background: var(--sheet);
+  border: 1px solid var(--hair-strong);
+  border-radius: 10px;
+  padding: 6px 30px 6px 12px;
+  box-shadow: var(--shadow-raise);
+  cursor: pointer;
+  transition: border-color .12s;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 14px) 50%, calc(100% - 10px) 50%;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+}
+[data-theme="dark"] .s-select {
+  background-color: var(--panel-2);
+}
+.s-select:hover { border-color: var(--ink-2); }
+.s-select:disabled { opacity: 0.5; cursor: default; }
+
+/* Number input + slider */
+.s-slider {
+  appearance: none;
+  width: 110px;
+  height: 4px;
+  background: var(--hair-strong);
+  border-radius: 2px;
+  outline: 0;
+}
+.s-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px; height: 14px;
+  background: var(--accent);
+  border-radius: 50%;
+  cursor: pointer;
+  box-shadow: var(--shadow-raise);
+}
+/* `outline: 0` above drops the UA focus ring — restore a visible one on the
+   thumb for keyboard users. */
+.s-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: var(--shadow-raise), 0 0 0 3px var(--accent-soft);
+}
+.s-value {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  min-width: 38px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* Segmented (light variant) */
+.s-seg {
+  display: inline-flex;
+  background: var(--panel);
+  border: 1px solid var(--hair-strong);
+  border-radius: 7px;
+  padding: 2px;
+}
+.s-seg button {
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 4px 11px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+.s-seg button:hover { color: var(--ink-2); }
+.s-seg button.on {
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: var(--shadow-raise);
+}
+
+/* Color swatches */
+.s-swatches {
+  display: inline-flex;
+  flex-wrap: wrap; /* 8 accents now — wrap instead of overflowing the row */
+  gap: 8px;
+}
+.s-swatch {
+  width: 22px; height: 22px;
+  border-radius: 11px;
+  cursor: pointer;
+  border: 2px solid transparent;
+  outline: 1px solid var(--hair-strong);
+  outline-offset: -1px;
+  padding: 0;
+  position: relative;
+}
+.s-swatch.on {
+  outline-color: var(--ink-2);
+  outline-width: 1.5px;
+  outline-offset: 2px;
+}
+/* The swatch uses `outline` for its own border, which would suppress the UA
+   focus ring — give keyboard focus a distinct box-shadow halo instead. */
+.s-swatch:focus-visible {
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+/* Custom accent: a hue-wheel ring with the current pick as the centre dot.
+   The native <input type=color> stretches invisibly over the swatch. */
+.s-swatch-custom {
+  display: inline-block;
+  background: conic-gradient(in oklch longer hue, oklch(0.7 0.14 0), oklch(0.7 0.14 360));
+}
+.s-swatch-custom::after {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--cust, var(--accent));
+  border: 1.5px solid var(--sheet);
+}
+.s-swatch-custom input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.s-swatch-custom:has(input:focus-visible) {
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* App-icon picker: a compact row of marks, names live in the tooltip. */
+.s-icon-picks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.s-icon-pick {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  background: var(--panel-2);
+  cursor: pointer;
+}
+.s-icon-pick:hover { background: var(--hover); }
+.s-icon-pick.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.s-icon-pick:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.s-icon-pick-img {
+  width: 36px;
+  height: 36px;
+  display: block;
+  object-fit: contain;
+  border-radius: 8px;
+  background: var(--icon-well);
+}
+
+/* Button */
+.s-btn {
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--hair-strong);
+  border-radius: 10px;
+  padding: 6px 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background .12s, border-color .12s;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+/* Keep this at (0,2,0): .s-btn.primary is declared later at the same
+   specificity, so the accent fill must win the hover cascade — a
+   :not(:disabled) here once outranked it and washed primary buttons grey on
+   hover. Disabled buttons opt out of hover/active via pointer-events. */
+.s-btn:hover { background: var(--hover); border-color: var(--ink-2); }
+/* A disabled button must not look (or feel) pressable (the hub's Subscribe
+   button sits disabled until the input holds a URL). */
+.s-btn:disabled { opacity: 0.45; cursor: default; pointer-events: none; }
+.s-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  border-radius: 999px;
+  box-shadow: 0 2px 8px color-mix(in oklch, var(--accent) 28%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  color: var(--accent-contrast);
+}
+.s-btn.primary:hover { filter: brightness(0.95); }
+.s-btn.danger { color: var(--danger); border-color: var(--danger-line); }
+.s-btn.danger:hover { background: var(--danger-soft); }
+/* a filled, destructive primary — the confirm button in ConfirmDialog */
+.s-btn.primary.danger {
+  background: var(--danger-solid);
+  border-color: var(--danger-solid);
+  color: var(--accent-contrast);
+}
+.s-btn.primary.danger:hover { background: var(--danger-solid); filter: brightness(0.94); }
+
+/* Shortcut table */
+.s-shortcuts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 32px;
+}
+.s-shortcut {
+  display: flex;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--hair);
+  font-size: 13px;
+}
+.s-shortcut .desc { flex: 1; color: var(--ink-2); }
+.s-shortcut .keys { display: flex; gap: 3px; }
+.s-key {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--sheet);
+  border: 1px solid var(--hair-strong);
+  box-shadow: 0 2px 0 var(--hair-strong), var(--shadow-raise);
+  color: var(--ink);
+  min-width: 18px;
+  text-align: center;
+}
+[data-theme="dark"] .s-key {
+  background: var(--panel-2);
+  color: var(--ink);
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.55), var(--shadow-raise);
+}
+
+/* About */
+.s-about {
+  text-align: center;
+  padding: 40px 24px 34px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.s-about .about-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+/* The real app icon — same mark as the macOS dock / window, following the
+   appearance setting. The PNG is pre-masked to Apple's ~22.37% squircle. */
+.s-about .about-mark {
+  width: 76px;
+  height: 76px;
+  margin-bottom: 18px;
+  object-fit: contain;
+  border-radius: 17px;
+  background: var(--icon-well);
+  box-shadow: var(--shadow-card), 0 0 32px -6px color-mix(in oklch, var(--accent) 26%, transparent);
+}
+.s-about .app-name {
+  font-family: var(--reader-font);
+  font-size: 31px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  margin: 0 0 8px;
+  color: var(--ink);
+}
+.s-about .tagline {
+  font-size: 14px;
+  color: var(--muted);
+  margin: 0 0 16px;
+  max-width: 360px;
+  line-height: 1.5;
+}
+.s-about .version-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 13px;
+  letter-spacing: 0.01em;
+  cursor: pointer; /* click = copy diagnostics */
+  transition: background 0.12s;
+}
+.s-about .version-chip:hover { background: color-mix(in oklch, var(--accent) 22%, transparent); }
+.s-about .version-platform {
+  margin-left: 6px;
+  color: var(--muted);
+}
+/* Inline "update found" banner — persists, unlike the toast. */
+.s-about .about-update {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 18px auto 0;
+  padding: 9px 16px;
+  width: fit-content;
+  border: 1px solid color-mix(in oklch, var(--accent) 30%, transparent);
+  background: var(--accent-soft);
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--accent-ink);
+}
+.s-about .about-update .s-btn { padding: 4px 12px; font-size: 12px; }
+/* Action row — update check + project links as one consistent button family. */
+.s-about .about-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 22px;
+}
+.s-about .about-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--ink-2);
+  background: var(--panel);
+  border: 1px solid var(--hair-strong);
+  border-radius: 9px;
+  padding: 7px 15px;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.s-about .about-btn:hover { background: var(--panel-2); color: var(--ink); }
+.s-about .about-btn svg { color: var(--muted); transition: color 0.12s; }
+.s-about .about-btn:hover svg { color: var(--accent); }
+.s-about .about-btn:disabled { opacity: 0.55; cursor: default; }
+.s-about .about-btn:disabled:hover { background: var(--panel); color: var(--ink-2); }
+.s-about .about-btn.ghost { background: none; }
+.s-about .about-btn.ghost:hover { background: var(--hover); }
+/* Colophon — fonts, rendering, build, and thanks, set apart by a hairline. */
+.s-about .about-colophon {
+  margin-top: 40px;
+  padding-top: 22px;
+  border-top: 1px solid var(--hair);
+  max-width: 460px;
+}
+.s-about .about-colophon-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+  margin-bottom: 13px;
+}
+.s-about .about-colophon p {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.65;
+  margin: 0 0 6px;
+}
+.s-about .about-thanks { margin: 14px 0 0; color: var(--muted-2); }
+
+
+
+
+/* settings: password-style field for the AI key */
+.s-text-input {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--hair-strong);
+  border-radius: 6px;
+  padding: 5px 10px;
+  outline: 0;
+  width: 220px;
+  transition: border-color .12s, box-shadow .12s;
+}
+.s-text-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 18%, transparent);
+}
+
+/* Add-by-URL inputs (FontPicker) — the same family as .s-text-input. */
+.s-input {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--hair-strong);
+  border-radius: 6px;
+  padding: 6px 10px;
+  outline: 0;
+  transition: border-color .12s, box-shadow .12s;
+}
+.s-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 18%, transparent);
+}
+
+
+/* ====== Filter rules / section intros (settings) ====== */
+.settings-group-desc {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.5;
+  margin: -4px 0 12px;
+  max-width: 52ch;
+}
+
+/* ═══════════ Reading settings ═══════════
+   One row language for both surfaces: the panel over a book and the page in
+   Settings. A row is [name (+ hint)] … [control]; every control is the same
+   width and every row the same height, which is most of what makes a form of
+   seventeen things read as one thing. The panel is the compact mode — named
+   positions, no hints — and Settings is the full one. */
+
+.rs-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 40px;
+  padding: 3px 16px;
+}
+/* In Settings the row is a sibling of every other settings row on the page,
+   so it takes their metrics exactly — a reading row that sits two pixels off
+   the appearance rows above it reads as a different product. */
+.rs-row.rs-full {
+  padding: 12px 0;
+  min-height: 0;
+  gap: 16px;
+  border-bottom: 1px solid var(--hair);
+}
+.rs-row.rs-full:last-child { border-bottom: 0; }
+.rs-full .rs-text { gap: 2px; }
+.rs-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rs-label { font-size: 13px; color: var(--ink); }
+.rs-full .rs-label { font-size: 13.5px; font-weight: 500; }
+.rs-full .rs-hint { font-size: 12px; }
+.rs-hint { font-size: 11.5px; line-height: 1.45; color: var(--muted); }
+.rs-control {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  /* One width for every control, so the right edge is a line rather than a
+     ragged margin — the single biggest thing wrong with the old forms. */
+  width: 176px;
+}
+.rs-full .rs-control { width: 260px; }
+.rp .rs-compact .rs-control { width: 204px; }
+
+/* Named positions: a pill that moves inside a track, rather than three boxes
+   with borders competing with the row's own. */
+.rs-control .rs-seg {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--hover);
+}
+.rs-control .rs-seg button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 5px 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background .14s, color .14s, box-shadow .14s;
+}
+.rs-control .rs-seg button:hover { color: var(--ink); }
+.rs-control .rs-seg button.on {
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .07), 0 0 0 1px var(--hair);
+}
+
+/* A face, chosen from the settings' font picker style, grouped by source. */
+.rs-control .s-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+}
+
+/* The number behind the positions. */
+.rs-step {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--hair-strong);
+  border-radius: 999px;
+  background: var(--sheet);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: var(--shadow-raise);
+  transition: border-color .14s var(--ease-out), color .14s var(--ease-out), background .14s var(--ease-out), transform .12s var(--ease-out);
+}
+[data-theme="dark"] .rs-step {
+  background: var(--panel-2);
+}
+.rs-step:hover:not(:disabled) {
+  border-color: color-mix(in oklch, var(--accent) 55%, var(--hair-strong));
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+.rs-step:active:not(:disabled) {
+  transform: scale(0.9);
+}
+.rs-step:disabled {
+  opacity: .35;
+  cursor: default;
+}
+.rs-stepped .rs-control { gap: 7px; }
+.rs-slider {
+  flex: 1 1 auto;
+  min-width: 0;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--hair-strong);
+  cursor: pointer;
+  outline: 0;
+  transition: background .14s ease;
+}
+.rs-slider:hover {
+  background: color-mix(in oklch, var(--accent) 28%, var(--hair-strong));
+}
+.rs-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 15px; height: 15px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--sheet);
+  box-shadow: 0 1px 4px rgba(17, 19, 24, 0.25), 0 0 0 1px color-mix(in oklch, var(--accent) 30%, transparent);
+  cursor: pointer;
+  transition: transform .14s var(--ease-spring), box-shadow .14s var(--ease-out);
+}
+.rs-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.14);
+  box-shadow: 0 2px 6px rgba(17, 19, 24, 0.28), 0 0 0 3px color-mix(in oklch, var(--accent) 18%, transparent);
+}
+.rs-slider::-moz-range-thumb {
+  width: 15px; height: 15px;
+  border: 2px solid var(--sheet);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 1px 4px rgba(17, 19, 24, 0.25), 0 0 0 1px color-mix(in oklch, var(--accent) 30%, transparent);
+  cursor: pointer;
+  transition: transform .14s var(--ease-spring), box-shadow .14s var(--ease-out);
+}
+.rs-slider:focus-visible::-moz-range-thumb {
+  box-shadow: var(--shadow-raise), 0 0 0 3px var(--accent-soft);
+}
+/* `outline: 0` on the input drops the UA focus ring — restore a visible one
+   on the thumb for keyboard users, matching the settings sliders. */
+.rs-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: var(--shadow-raise), 0 0 0 3px var(--accent-soft);
+}
+.rs-value {
+  flex: 0 0 auto;
+  min-width: 46px;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 6px;
+  transition: color .12s, background .12s;
+}
+.rs-value:hover {
+  color: var(--accent-ink);
+  background: var(--hover);
+}
+
+/* A switch, not a checkbox: a checkbox in a settings row reads as a form to
+   submit, and there is nothing to submit. */
+.rs-switch {
+  appearance: none;
+  flex: 0 0 auto;
+  width: 38px; height: 22px;
+  border-radius: 999px;
+  background: var(--hair-strong);
+  position: relative;
+  border: 0;
+  cursor: pointer;
+  transition: background .16s var(--ease-out);
+}
+.rs-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px; left: 2px;
+  width: 18px; height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(17, 19, 24, 0.24);
+  transition: transform .2s var(--ease-spring);
+}
+.rs-switch:checked { background: var(--accent); }
+.rs-switch:checked::after { transform: translateX(16px); }
+.rs-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* The page's colours, shown as themselves. */
+.rs-swatches { display: flex; flex: 1 1 auto; gap: 6px; justify-content: flex-end; }
+.rs-swatch {
+  width: 24px; height: 24px;
+  flex: 0 0 auto;
+  border-radius: 7px;
+  border: 1px solid var(--hair-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  cursor: pointer;
+  padding: 0;
+  transition: box-shadow .14s, transform .12s;
+}
+.rs-swatch:hover { transform: translateY(-1px); }
+.rs-swatch.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--accent); }
+.rs-swatch-custom { position: relative; overflow: hidden; }
+.rs-swatch-custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.rs-swatch[data-tex] {
+  background-size: cover;
+  background-position: center;
+}
+.rs-swatch[data-tex="wood"] { background-image: url("../assets/textures/wood.png"); }
+.rs-swatch[data-tex="fibre"] { background-image: url("../assets/textures/fibre.png"); }
+.rs-swatch[data-tex="grain"] { background-image: url("../assets/textures/grain.png"); }
+.rs-swatch[data-tex="grid"] { background-image: url("../assets/textures/grid.png"); }
+
+
+/* The hero on Settings → Reading: the page as it will be, and the two ways to
+   change all of it at once. There were three samples on this page — this one,
+   one under the UI font and one under the reading font — none of which agreed
+   about what they were showing. */
+.rs-hero {
+  display: flex;
+  gap: 18px;
+  align-items: stretch;
+  margin-bottom: 26px;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid var(--hair);
+  background: var(--panel-2);
+}
+.rs-hero-sheet {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding: 18px 20px;
+  border-radius: 10px;
+  border: 1px solid var(--hair);
+  background: var(--sheet);
+}
+.rs-hero-sheet[data-paper="sepia"] { background: #F3E9D4; }
+.rs-hero-sheet[data-paper="sepia"] .rs-hero-sample { color: #3B3122; }
+.rs-hero-sheet[data-paper="green"] { background: #DCE9DA; }
+.rs-hero-sheet[data-paper="green"] .rs-hero-sample { color: #23301F; }
+.rs-hero-sheet[data-paper="gray"] { background: #23262B; }
+.rs-hero-sheet[data-paper="gray"] .rs-hero-sample { color: #D6DBE2; }
+.rs-hero-sheet[data-paper="black"] { background: #000; }
+.rs-hero-sheet[data-paper="black"] .rs-hero-sample { color: #C9CFD8; }
+.rs-hero-presets.rp-preset-row {
+  width: 100%;
+}
+.rs-hero-sample { margin: 0; color: var(--ink); position: relative; z-index: 1; }
+.rs-hero-warm {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: #FFB55A;
+  mix-blend-mode: multiply;
+  opacity: var(--reader-warmth, 0.12);
+}
+.rs-hero-sheet[data-tex="wood"] { background-image: url("../assets/textures/wood.png"); }
+.rs-hero-sheet[data-tex="fibre"] { background-image: url("../assets/textures/fibre.png"); }
+.rs-hero-sheet[data-tex="grain"] { background-image: url("../assets/textures/grain.png"); }
+.rs-hero-sheet[data-tex="grid"] { background-image: url("../assets/textures/grid.png"); }
+.rs-hero-sample[data-orientation="vertical"] {
+  max-height: 220px;
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+}
+.rs-hero-side {
+  flex: 0 0 auto;
+  width: 208px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rs-hero-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.rs-hero-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+.rs-hero-reset {
+  align-self: flex-start;
+  margin-top: auto;
+  padding: 6px 14px;
+  border: 1px solid var(--hair-strong);
+  border-radius: 999px;
+  background: var(--sheet);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color .12s, color .12s, background .12s;
+}
+.rs-hero-reset:hover:not(:disabled) { border-color: var(--accent); color: var(--ink); }
+.rs-hero-reset:disabled { color: var(--muted); opacity: .55; cursor: default; }
+
+
+.rs-transfer { display: flex; gap: 10px; }
+
+
+/* Pill-styled segmented controls across Settings */
+.settings-row:first-of-type {
+  padding-top: 8px;
+}
+.settings-row:last-child {
+  padding-bottom: 4px;
+}
+.s-seg,
+.rs-seg,
+.tb-seg {
+  border-radius: 999px;
+  padding: 3px;
+  background: color-mix(in oklch, var(--ink) 5%, transparent);
+  border: 1px solid var(--hair);
+}
+.s-seg button,
+.rs-seg button,
+.tb-seg button {
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-weight: 550;
+}
+.s-seg button.on,
+.rs-seg button.on,
+.tb-seg button.on {
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: var(--shadow-raise), 0 0 0 1px var(--hair);
+}
+[data-theme="dark"] .s-seg button.on,
+[data-theme="dark"] .rs-seg button.on,
+[data-theme="dark"] .tb-seg button.on {
+  background: var(--panel-2);
+}
+.s-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 16%, transparent);
+}
+[data-theme="dark"] .s-input {
+  background: var(--panel);
+  border-color: var(--hair-strong);
+}
+.s-danger-zone,
+.danger-zone {
+  border-color: var(--danger-line);
+  background: color-mix(in oklch, var(--danger-soft) 35%, var(--panel));
+}
+[data-theme="dark"] .s-danger-zone,
+[data-theme="dark"] .danger-zone {
+  background: color-mix(in oklch, var(--danger-soft) 40%, var(--panel-2));
+}
+
+
+/* ── FontPicker & FontStorage ─────────────────────────────────────────── */
+.font-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.font-pick .s-select {
+  flex: 1;
+  min-width: 0;
+}
+.font-pick-del {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--hair);
+  cursor: pointer;
+}
+.font-pick-del:hover {
+  color: var(--accent);
+  border-color: var(--hair-strong);
+}
+.font-add {
+  margin: 10px 0 4px;
+  padding: 12px;
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+.font-add .s-input {
+  width: 100%;
+  margin-bottom: 8px;
+}
+.font-add-hint {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.font-add-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.font-preview {
+  margin: 8px 0 18px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.fs-empty {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.fs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.fs-total {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.fs-list {
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.fs-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+}
+.fs-item + .fs-item {
+  border-top: 1px solid var(--hair);
+}
+.fs-meta {
+  flex: 1;
+  min-width: 0;
+}
+.fs-name {
+  display: block;
+  font-size: 13px;
+  color: var(--ink);
+}
+.fs-sub {
+  display: block;
+  margin-top: 1px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.fs-badge {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+.fs-del {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius, 8px);
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--hair);
+  cursor: pointer;
+}
+.fs-del:hover {
+  color: var(--accent);
+  border-color: var(--hair-strong);
+}
+
+.settings-group.danger-zone {
+  border-color: color-mix(in oklch, var(--danger) 24%, var(--hair));
+  background: color-mix(in oklch, var(--danger-soft) 24%, var(--panel));
+}
+.settings-group.danger-zone .settings-group-title {
+  color: var(--danger);
+}
+
+/* 50-Round Settings Polish (R31–R35) */
+.settings-nav-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin: 0 2px 10px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--hair);
+  background: var(--sheet);
+  color: var(--muted);
+}
+[data-theme="dark"] .settings-nav-search {
+  background: var(--panel-2);
+}
+.settings-nav-search:focus-within {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.settings-nav-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+.settings-nav-search-clear {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--hover);
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0;
+}
+.s-shortcuts-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 11px;
+  margin-bottom: 16px;
+  border-radius: 9px;
+  border: 1px solid var(--hair);
+  background: var(--panel);
+  color: var(--muted);
+}
+.s-shortcuts-search:focus-within {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.s-shortcuts-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+.s-shortcuts-clear {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--hover);
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0;
+}
+.s-shortcuts-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+.s-theme-preview {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--hair);
+  background: var(--sheet);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.s-theme-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.s-theme-preview-badge {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.s-theme-preview-pill {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+.s-theme-preview-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--hair);
+  overflow: hidden;
+}
+.s-theme-preview-bar-fill {
+  display: block;
+  width: 64%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.s-storage-meter {
+  margin: 6px 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.s-storage-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--hair-strong);
+  overflow: hidden;
+}
+.s-storage-bar-payload {
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+  transition: width .3s ease;
+}
+.s-storage-legend {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.s-storage-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 4px;
+}
+.s-storage-dot.payload {
+  background: var(--accent);
+}
+.s-storage-dot.meta {
+  background: var(--hair-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-window,
+  .settings-window *,
+  .settings-nav button,
+  .s-toggle,
+  .s-toggle::after,
+  .s-swatch {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+[data-reduce-motion="1"] .settings-window,
+[data-reduce-motion="1"] .settings-window * {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+
+/* ===== Round 1 Studio Polish: Settings Typography & Contrast ===== */
+.about-colophon p {
+  text-wrap: pretty;
+}
+.version-chip {
+  font-variant-numeric: tabular-nums;
+}
+[data-theme="dark"] .about-telemetry {
+  color: color-mix(in oklch, var(--ink-2) 76%, var(--muted));
+}

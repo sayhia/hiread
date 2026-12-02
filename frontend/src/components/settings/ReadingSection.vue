@@ -35,6 +35,7 @@ import SettingsToggle from "./SettingsToggle.vue";
 import SettingsSlider from "./SettingsSlider.vue";
 import SettingsSelect from "./SettingsSelect.vue";
 import FontPicker from "./FontPicker.vue";
+import { clampSetting } from "./helpers";
 
 const { t } = useI18n();
 const ui = useUi();
@@ -136,7 +137,7 @@ onMounted(() => {
   Promise.all([api.getSetting("speech_voice"), api.getSetting("speech_rate")])
     .then(([v, r]) => {
       voice.value = v ?? "";
-      rate.value = Number(r ?? 1) || 1;
+      rate.value = clampSetting(r, SPEECH_RATE_DEFAULT, 0.5, 2);
     })
     .catch(() => {});
 });
@@ -250,7 +251,7 @@ function onRateCommit(percent: number) {
             {{ t("reader.type.preset_vertical") }}
           </button>
         </div>
-        <button class="rs-hero-reset" :disabled="isDefault" @click="resetPage">
+        <button type="button" class="rs-hero-reset" :disabled="isDefault" @click="resetPage">
           {{ t("settings.reading.reset") }}
         </button>
       </div>
@@ -346,8 +347,8 @@ function onRateCommit(percent: number) {
       <h3 class="settings-group-title">{{ t("reading.transfer") }}</h3>
       <p class="settings-group-desc">{{ t("reading.transferDesc") }}</p>
       <div class="rs-transfer">
-        <button class="s-btn" :disabled="busy" @click="doExport">{{ t("reading.export") }}</button>
-        <button class="s-btn" :disabled="busy" @click="doImport">{{ t("reading.import") }}</button>
+        <button type="button" class="s-btn" :disabled="busy" @click="doExport">{{ t("reading.export") }}</button>
+        <button type="button" class="s-btn" :disabled="busy" @click="doImport">{{ t("reading.import") }}</button>
       </div>
     </div>
 

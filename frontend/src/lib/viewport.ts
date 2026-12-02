@@ -71,3 +71,19 @@ export function clampToViewport({
     top: clampAxis(y, height, viewportHeight, margin),
   };
 }
+
+/**
+ * Resolve a viewport `{ x, y }` anchor from a mouse or keyboard-triggered click/contextmenu event.
+ * Falls back to the target element's bottom-left rect when `clientX` and `clientY` are both 0.
+ */
+export function anchorFromEvent(ev: MouseEvent, offsetY = 6): { x: number; y: number } {
+  if (ev.clientX !== 0 || ev.clientY !== 0) {
+    return { x: ev.clientX, y: ev.clientY };
+  }
+  const el = (ev.currentTarget as HTMLElement | null) ?? (ev.target as HTMLElement | null);
+  const rect = el?.getBoundingClientRect?.();
+  if (rect) {
+    return { x: rect.left, y: rect.bottom + offsetY };
+  }
+  return { x: 16, y: 16 };
+}

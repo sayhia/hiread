@@ -15,8 +15,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -55,6 +57,11 @@ Commands:
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, "error:", err)
 	os.Exit(1)
+}
+
+func failUsage(err error) {
+	fmt.Fprintln(os.Stderr, "error:", err)
+	os.Exit(2)
 }
 
 func emit(v any) {
@@ -235,7 +242,7 @@ func cmdRead(ctx context.Context, s *appstate.State, args []string) {
 
 func cmdSearch(ctx context.Context, s *appstate.State, args []string) {
 	if len(args) == 0 {
-		fail(fmt.Errorf("usage: search <query> [-book ID] [-limit N]"))
+		failUsage(fmt.Errorf("usage: search <query> [-book ID] [-limit N]"))
 	}
 	fs := flag.NewFlagSet("search", flag.ExitOnError)
 	book := fs.Int64("book", 0, "restrict to one book")
@@ -253,16 +260,45 @@ func cmdSearch(ctx context.Context, s *appstate.State, args []string) {
 	emit(hits)
 }
 
+var errFileTooLarge = errors.New("file too large")
+
+func readImportFile(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() > books.MaxImportBytes {
+		return nil, errFileTooLarge
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, books.MaxImportBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > books.MaxImportBytes {
+		return nil, errFileTooLarge
+	}
+	return data, nil
+}
+
 func cmdImport(ctx context.Context, s *appstate.State, args []string) {
 	if len(args) == 0 {
-		fail(fmt.Errorf("usage: import <path>..."))
+		failUsage(fmt.Errorf("usage: import <path>..."))
 	}
 	out := make([]models.ImportResult, 0, len(args))
 	for _, path := range args {
 		r := models.ImportResult{FileName: filepath.Base(path)}
-		data, err := os.ReadFile(path)
+		data, err := readImportFile(path)
 		if err != nil {
-			r.Error = "fileUnreadable"
+			if errors.Is(err, errFileTooLarge) {
+				r.Error = "fileTooLarge"
+			} else {
+				r.Error = "fileUnreadable"
+			}
 			out = append(out, r)
 			continue
 		}
@@ -348,11 +384,11 @@ func cmdTags(ctx context.Context, s *appstate.State) {
 // usage line when it is missing or not a number.
 func mustID(args []string, usageLine string) int64 {
 	if len(args) == 0 {
-		fail(fmt.Errorf("usage: %s", usageLine))
+		failUsage(fmt.Errorf("usage: %s", usageLine))
 	}
 	id, err := strconv.ParseInt(args[0], 10, 64)
 	if err != nil {
-		fail(fmt.Errorf("usage: %s", usageLine))
+		failUsage(fmt.Errorf("usage: %s", usageLine))
 	}
 	return id
 }

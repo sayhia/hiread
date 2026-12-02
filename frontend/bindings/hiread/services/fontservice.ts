@@ -21,8 +21,8 @@ import * as db$0 from "../internal/db/models.js";
  * release asset), letting users add fonts beyond the curated catalog. The id is
  * derived from the URL so re-adding the same URL updates in place.
  */
-export function AddCustomFont(url: string, family: string, axis: string, streamID: string): $CancellablePromise<void> {
-    return $Call.ByID(501727730, url, family, axis, streamID);
+export function AddCustomFont(rawURL: string, family: string, axis: string, streamID: string): $CancellablePromise<void> {
+    return $Call.ByID(501727730, rawURL, family, axis, streamID);
 }
 
 /**

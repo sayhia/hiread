@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,11 +24,6 @@ import (
 type LibraryService struct {
 	app *appstate.State
 }
-
-// maxBookBytes caps what will be read into memory and stored. A 200 MB scanned
-// PDF is a real thing people own, but it is also the point past which holding
-// the whole file as a BLOB stops being reasonable.
-const maxBookBytes = 200 << 20
 
 // PickAndImport opens the native file picker and imports whatever is chosen.
 // Returns one result per file: a batch where one file is corrupt still imports
@@ -130,6 +126,27 @@ func isKnownBookExt(path string) bool {
 	return false
 }
 
+// visitImportPath is the WalkDir callback, kept standalone so the unreadable
+// entry path can be tested without depending on OS permission semantics.
+func visitImportPath(out *[]string, root, path string, d os.DirEntry, err error) error {
+	if err != nil {
+		// Surface unreadable entries as import failures instead of letting the
+		// books inside them silently disappear from the batch.
+		*out = append(*out, path)
+		return nil
+	}
+	if d.IsDir() {
+		if strings.HasPrefix(d.Name(), ".") && path != root {
+			return filepath.SkipDir
+		}
+		return nil
+	}
+	if isKnownBookExt(path) {
+		*out = append(*out, path)
+	}
+	return nil
+}
+
 // expandImportPaths walks any directories in the picker / dock drop so a
 // folder of mixed EPUBs and PDFs imports as the files inside it.
 func expandImportPaths(paths []string) []string {
@@ -140,21 +157,12 @@ func expandImportPaths(paths []string) []string {
 			out = append(out, p)
 			continue
 		}
-		_ = filepath.WalkDir(p, func(path string, d os.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
-			if d.IsDir() {
-				if strings.HasPrefix(d.Name(), ".") && path != p {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if isKnownBookExt(path) {
-				out = append(out, path)
-			}
-			return nil
-		})
+		walk := func(path string, d os.DirEntry, err error) error {
+			return visitImportPath(&out, p, path, d, err)
+		}
+		if err := filepath.WalkDir(p, walk); err != nil {
+			out = append(out, p)
+		}
 	}
 	return out
 }
@@ -165,12 +173,23 @@ func (s *LibraryService) importPath(path string) models.ImportResult {
 	if err != nil {
 		return models.ImportResult{FileName: name, Error: "fileUnreadable"}
 	}
-	if info.Size() > maxBookBytes {
+	if info.IsDir() {
+		return models.ImportResult{FileName: name, Error: "fileUnreadable"}
+	}
+	if info.Size() > books.MaxImportBytes {
 		return models.ImportResult{FileName: name, Error: "fileTooLarge"}
 	}
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return models.ImportResult{FileName: name, Error: "fileUnreadable"}
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, books.MaxImportBytes+1))
+	if err != nil {
+		return models.ImportResult{FileName: name, Error: "fileUnreadable"}
+	}
+	if int64(len(data)) > books.MaxImportBytes {
+		return models.ImportResult{FileName: name, Error: "fileTooLarge"}
 	}
 	return s.importData(name, data)
 }
@@ -181,7 +200,7 @@ func (s *LibraryService) importData(fileName string, data []byte) models.ImportR
 		result.Error = "fileEmpty"
 		return result
 	}
-	if len(data) > maxBookBytes {
+	if int64(len(data)) > books.MaxImportBytes {
 		result.Error = "fileTooLarge"
 		return result
 	}

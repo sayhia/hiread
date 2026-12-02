@@ -399,6 +399,138 @@ describe("Library", () => {
     backdrop.remove();
     wrapper.unmount();
   });
+
+  it("renders the Bento continue-reading hero card only on unfiltered all-books grid view and opens the book on click", async () => {
+    const { useUi } = await import("../stores/ui");
+    const ui = useUi();
+    ui.setViewMode("grid");
+    const Library = (await import("./Library.vue")).default;
+    const wrapper = mount(Library, { global: globals() });
+    await flushPromises();
+
+    const hero = wrapper.find(".library-hero-card");
+    expect(hero.exists()).toBe(true);
+    expect(hero.find(".library-hero-title").text()).toBe("Walden");
+    expect(hero.find(".library-hero-pct").text()).toBe("42%");
+
+    // Clicking the hero card opens the book.
+    await hero.trigger("click");
+    expect(ui.selectedBookId).toBe(1);
+    ui.openBook(null);
+
+    // Hides on list view.
+    ui.setViewMode("list");
+    await flushPromises();
+    expect(wrapper.find(".library-hero-card").exists()).toBe(false);
+
+    // Restores on grid view, hides when filtering.
+    ui.setViewMode("grid");
+    await flushPromises();
+    expect(wrapper.find(".library-hero-card").exists()).toBe(true);
+
+    ui.setFilterText("Wal");
+    await flushPromises();
+    expect(wrapper.find(".library-hero-card").exists()).toBe(false);
+
+    wrapper.unmount();
+  });
+
+  it("filters books by format pill strip and triggers quick-action favorite toggle", async () => {
+    const api = await import("../api");
+    (api.listBooks as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { ...book, id: 1, title: "Walden", format: "epub", isFavorite: false },
+      { ...book, id: 2, title: "Field Notes", format: "pdf", isFavorite: false },
+    ]);
+    const Library = (await import("./Library.vue")).default;
+    const wrapper = mount(Library, { global: globals() });
+    await flushPromises();
+
+    expect(wrapper.findAll(".book-card")).toHaveLength(2);
+    const pdfBtn = wrapper.findAll(".library-format-pill").find((b) => b.find(".library-format-name").text() === "PDF");
+    expect(pdfBtn).toBeDefined();
+    await pdfBtn!.trigger("click");
+    await flushPromises();
+    expect(wrapper.findAll(".book-card")).toHaveLength(1);
+    expect(wrapper.find(".book-title").text()).toBe("Field Notes");
+
+    const allBtn = wrapper.findAll(".library-format-pill")[0];
+    await allBtn.trigger("click");
+    await flushPromises();
+    expect(wrapper.findAll(".book-card")).toHaveLength(2);
+
+    // Quick-action favorite button on first card calls setBookFlag without opening the book.
+    const { useUi } = await import("../stores/ui");
+    const qaBtns = wrapper.findAll(".book-card")[0].findAll(".book-qa-btn");
+    await qaBtns[0].trigger("click");
+    await flushPromises();
+    expect(useUi().selectedBookId).toBeNull();
+    expect(api.setBookFlag).toHaveBeenCalledWith(1, "favorite", true);
+
+    wrapper.unmount();
+  });
+
+  it("shows live format counts including MOBI/AZW3 and falls back to ShelfShowcase when all books are unread", async () => {
+    const api = await import("../api");
+    (api.listBooks as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { ...book, id: 1, title: "Unread EPUB", format: "epub", percent: 0, isFavorite: false },
+      { ...book, id: 2, title: "Unread MOBI", format: "mobi", percent: 0, isFavorite: false },
+    ]);
+    const Library = (await import("./Library.vue")).default;
+    const wrapper = mount(Library, { global: globals() });
+    await flushPromises();
+
+    // Format strip shows All (2), EPUB (1), MOBI (1) and hides unused formats like PDF/TXT/MD.
+    const pills = wrapper.findAll(".library-format-pill");
+    expect(pills.map((p) => p.find(".library-format-name").text())).toEqual(["All formats", "EPUB", "MOBI"]);
+    expect(pills.map((p) => p.find(".library-format-count").text())).toEqual(["2", "1", "1"]);
+
+    // ShelfShowcase still renders with the first book when no book is in progress yet.
+    const hero = wrapper.find(".library-hero-card");
+    expect(hero.exists()).toBe(true);
+    expect(hero.find(".library-hero-title").text()).toBe("Unread EPUB");
+    wrapper.unmount();
+  });
+
+  it("supports multi-select batch actions and Escape to exit selection", async () => {
+    const api = await import("../api");
+    (api.listBooks as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { ...book, id: 1, title: "Book One", isFavorite: false, isFinished: false },
+      { ...book, id: 2, title: "Book Two", isFavorite: false, isFinished: false },
+    ]);
+    const Library = (await import("./Library.vue")).default;
+    const wrapper = mount(Library, { global: globals() });
+    await flushPromises();
+
+    // Clicking the card checkbox enters multi-select without opening the book.
+    const checks = wrapper.findAll(".book-check");
+    expect(checks).toHaveLength(2);
+    await checks[0].trigger("click");
+    await flushPromises();
+
+    const { useUi } = await import("../stores/ui");
+    expect(useUi().selectedBookId).toBeNull();
+    expect(wrapper.find(".libsel-bar").exists()).toBe(true);
+    expect(wrapper.find(".libsel-bar .hlsel-count").text()).toContain("1");
+
+    // In selecting mode, clicking another card toggles it into the selection.
+    await wrapper.findAll(".book-card")[1].trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".libsel-bar .hlsel-count").text()).toContain("2");
+
+    // Batch favorite toggles both books.
+    const favBtn = wrapper.findAll(".libsel-bar .s-btn").find((b) => b.text().includes("Add to favorites"));
+    expect(favBtn).toBeDefined();
+    await favBtn!.trigger("click");
+    await flushPromises();
+    expect(api.setBookFlag).toHaveBeenCalledWith(1, "favorite", true);
+    expect(api.setBookFlag).toHaveBeenCalledWith(2, "favorite", true);
+
+    // Escape clears selection.
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await flushPromises();
+    expect(wrapper.find(".libsel-bar").exists()).toBe(false);
+    wrapper.unmount();
+  });
 });
 
 describe("Reader", () => {

@@ -1014,7 +1014,10 @@ func consumeSSE(r io.Reader, prov provider, onProgress func(string)) (string, er
 			}
 		}
 		if readErr != nil {
-			break
+			if readErr == io.EOF {
+				break
+			}
+			return "", apperr.Wrap("network", readErr)
 		}
 	}
 	// A standards-compliant provider newline-terminates every frame, but a custom

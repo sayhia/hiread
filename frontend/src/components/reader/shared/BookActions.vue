@@ -18,6 +18,7 @@ const ui = useUi();
 
 <template>
   <button
+    type="button"
     :class="['tb-btn', isFavorite ? 'on' : '']"
     @click="emit('favorite')"
     :title="isFavorite ? t('library.unfavorite') : t('library.favorite')"
@@ -27,6 +28,7 @@ const ui = useUi();
     <Icon :name="isFavorite ? 'star-fill' : 'star'" :size="16" />
   </button>
   <button
+    type="button"
     :class="['tb-btn', isFinished ? 'on' : '']"
     @click="emit('finish')"
     :title="isFinished ? t('library.markUnfinished') : t('library.markFinished')"
@@ -36,9 +38,10 @@ const ui = useUi();
     <Icon name="check-all" :size="16" />
   </button>
   <button
+    type="button"
     :class="['tb-btn', ui.focusMode ? 'on' : '']"
     @click="ui.setFocusMode(!ui.focusMode)"
-    :title="t('reader.focus')"
+    :title="`${t('reader.focus')} (F)`"
     :aria-label="t('reader.focus')"
     :aria-pressed="ui.focusMode"
   >

@@ -29,3 +29,4 @@ docs/superpowers/
 node_modules/
 .reasonix/
 reasonix.toml
+.DS_Store

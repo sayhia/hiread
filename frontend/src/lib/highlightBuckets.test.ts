@@ -4,7 +4,7 @@
 // its own clock and randomness explicitly.
 
 import { describe, it, expect } from "vitest";
-import { bucketize, sample, filterRange, weekStart } from "./highlightBuckets";
+import { bucketize, sample, filterRange, resolveHighlightRange, weekStart } from "./highlightBuckets";
 import type { HighlightWithContext } from "../types";
 
 function makeHighlight(overrides: Partial<HighlightWithContext>): HighlightWithContext {
@@ -177,5 +177,33 @@ describe("weekStart", () => {
     expect(localDateString(d)).toBe("2026-06-29");
     expect(d.getHours()).toBe(0);
     expect(d.getMinutes()).toBe(0);
+  });
+});
+
+describe("resolveHighlightRange", () => {
+  const wednesday = new Date(2026, 6, 15, 14, 30, 0); // July 15, 2026
+
+  it("returns null for 'all' and unapplied 'custom'", () => {
+    expect(resolveHighlightRange("all", "zh-CN", null, wednesday)).toBeNull();
+    expect(resolveHighlightRange("custom", "zh-CN", null, wednesday)).toBeNull();
+  });
+
+  it("resolves thisWeek and lastWeek as consecutive 7-day windows", () => {
+    const cur = resolveHighlightRange("thisWeek", "zh-CN", null, wednesday)!;
+    const prev = resolveHighlightRange("lastWeek", "zh-CN", null, wednesday)!;
+    expect(localDateString(new Date(cur.from))).toBe("2026-07-13");
+    expect(localDateString(new Date(cur.to))).toBe("2026-07-20");
+    expect(localDateString(new Date(prev.from))).toBe("2026-07-06");
+    expect(prev.to).toBe(cur.from);
+  });
+
+  it("resolves thisMonth and custom inclusive end date cleanly", () => {
+    const mon = resolveHighlightRange("thisMonth", "en-US", null, wednesday)!;
+    expect(localDateString(new Date(mon.from))).toBe("2026-07-01");
+    expect(localDateString(new Date(mon.to))).toBe("2026-08-01");
+
+    const cus = resolveHighlightRange("custom", "en-US", { from: "2026-07-02", to: "2026-07-05" }, wednesday)!;
+    expect(localDateString(new Date(cus.from))).toBe("2026-07-02");
+    expect(localDateString(new Date(cus.to))).toBe("2026-07-06");
   });
 });

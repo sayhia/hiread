@@ -3,11 +3,13 @@
 // themed ConfirmDialog rather than the native, unstyled window.confirm.
 // Toasts go through the global store.
 
-import { ref } from "vue";
+import { onBeforeUnmount, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useQueryClient } from "@tanstack/vue-query";
 import * as api from "../../api";
+import { safeClear } from "../../lib/storage";
 import { reportError, toast } from "../../stores/toasts";
+import Icon from "../Icon.vue";
 import SettingsRow from "./SettingsRow.vue";
 import ConfirmDialog from "../ConfirmDialog.vue";
 
@@ -15,27 +17,40 @@ const { t } = useI18n();
 const qc = useQueryClient();
 
 const confirming = ref<null | "reset" | "clear">(null);
+const busy = ref(false);
+let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+
+onBeforeUnmount(() => {
+  if (reloadTimer) clearTimeout(reloadTimer);
+});
 
 async function doReset(): Promise<void> {
+  if (busy.value) return;
+  busy.value = true;
   try {
     await api.resetSettings();
     // Frontend prefs live entirely in localStorage (theme, reading metrics,
     // last view…). A partial allowlist left most of them behind after Reset.
-    localStorage.clear();
+    safeClear();
     toast.show(t("settings.advanced.resetDone"));
-    setTimeout(() => location.reload(), 900);
+    reloadTimer = setTimeout(() => location.reload(), 900);
   } catch (e) {
     reportError(e);
+    busy.value = false;
   }
 }
 
 async function doClear(): Promise<void> {
+  if (busy.value) return;
+  busy.value = true;
   try {
     await api.clearLibrary();
     await qc.invalidateQueries();
     toast.show(t("settings.advanced.clearDone"));
   } catch (e) {
     reportError(e);
+  } finally {
+    busy.value = false;
   }
 }
 
@@ -52,13 +67,16 @@ function onClearConfirm(): void {
 </script>
 
 <template>
-  <div class="settings-group">
-    <h3 class="settings-group-title">{{ t("settings.advanced.dangerZone") }}</h3>
+  <div class="settings-group danger-zone">
+    <div class="danger-zone-head">
+      <Icon name="alert" :size="13" />
+      <h3 class="settings-group-title">{{ t("settings.advanced.dangerZone") }}</h3>
+    </div>
     <SettingsRow
       :label="t('settings.advanced.resetSettings')"
       :desc="t('settings.advanced.resetSettingsDesc')"
     >
-      <button class="s-btn" @click="confirming = 'reset'">
+      <button type="button" class="s-btn" :disabled="busy" @click="confirming = 'reset'">
         {{ t("settings.advanced.reset") }}
       </button>
     </SettingsRow>
@@ -66,7 +84,7 @@ function onClearConfirm(): void {
       :label="t('settings.advanced.clearData')"
       :desc="t('settings.advanced.clearDataDesc')"
     >
-      <button class="s-btn danger" @click="confirming = 'clear'">
+      <button type="button" class="s-btn danger" :disabled="busy" @click="confirming = 'clear'">
         {{ t("settings.advanced.clear") }}
       </button>
     </SettingsRow>

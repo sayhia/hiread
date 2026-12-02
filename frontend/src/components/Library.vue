@@ -4,22 +4,26 @@
 // menu, with the import affordances (button, drag-and-drop) that put books
 // there in the first place.
 
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type ComponentPublicInstance } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/vue-query";
-import { useVirtualizer } from "@tanstack/vue-virtual";
 import { Events } from "@wailsio/runtime";
 import * as api from "../api";
 import { useUi } from "../stores/ui";
 import { reportError, toast, withUndo } from "../stores/toasts";
 import { pendingBookDeletes } from "../lib/pendingDeletes";
+import { anchorFromEvent } from "../lib/viewport";
 import type { Book, BookSort, Collection, ImportResult } from "../types";
 import BookCard from "./BookCard.vue";
+import BookPreviewModal from "./BookPreviewModal.vue";
 import ContextMenu, { type MenuEntry } from "./ContextMenu.vue";
 import Icon from "./Icon.vue";
+import ShelfShowcase from "./ShelfShowcase.vue";
 import TagPicker from "./TagPicker.vue";
 import { useDismiss } from "../composables/useDismiss";
+import { useLibraryGrid } from "../composables/useLibraryGrid";
 import { useMenuKeyboard } from "../composables/useMenuKeyboard";
+import { copyText } from "../lib/clipboard";
 
 const emit = defineEmits<{
   (e: "toast", text: string): void;
@@ -75,8 +79,86 @@ const books = useInfiniteQuery({
   staleTime: 30_000,
 });
 
-const list = computed<Book[]>(() => books.data.value?.pages.flat() ?? []);
+const rawList = computed<Book[]>(() => books.data.value?.pages.flat() ?? []);
+const FORMAT_FILTERS = ["all", "epub", "mobi", "azw3", "pdf", "txt", "md"] as const;
+type FormatFilter = (typeof FORMAT_FILTERS)[number];
+const formatFilter = ref<FormatFilter>("all");
+const unreadOnly = ref(false);
+const favOnly = ref(false);
+watch(() => ui.query, () => {
+  formatFilter.value = "all";
+  unreadOnly.value = false;
+  favOnly.value = false;
+});
+
+const canFilterUnread = computed(
+  () => ui.query.kind === "all" || ui.query.kind === "collection" || ui.query.kind === "tag",
+);
+const unreadCount = computed(() => rawList.value.filter((b) => !b.isFinished && b.percent === 0).length);
+const favCount = computed(() => rawList.value.filter((b) => b.isFavorite).length);
+
+const formatCounts = computed<Record<string, number>>(() => {
+  const countsMap: Record<string, number> = { all: rawList.value.length };
+  for (const b of rawList.value) {
+    const fmt = b.format.toLowerCase();
+    countsMap[fmt] = (countsMap[fmt] ?? 0) + 1;
+  }
+  return countsMap;
+});
+
+const visibleFormats = computed<FormatFilter[]>(() =>
+  FORMAT_FILTERS.filter(
+    (fmt) => fmt === "all" || (formatCounts.value[fmt] ?? 0) > 0 || formatFilter.value === fmt,
+  ),
+);
+
+const list = computed<Book[]>(() => {
+  let rows = rawList.value;
+  if (formatFilter.value !== "all") {
+    rows = rows.filter((b) => b.format.toLowerCase() === formatFilter.value);
+  }
+  if (unreadOnly.value) {
+    rows = rows.filter((b) => !b.isFinished && b.percent === 0);
+  }
+  if (favOnly.value) {
+    rows = rows.filter((b) => b.isFavorite);
+  }
+  return rows;
+});
+const hasLocalFilter = computed(
+  () => formatFilter.value !== "all" || unreadOnly.value || favOnly.value || ui.filterText.trim().length > 0,
+);
+
+function resetAllLocalFilters() {
+  ui.setFilterText("");
+  formatFilter.value = "all";
+  unreadOnly.value = false;
+  favOnly.value = false;
+}
+
+function pickRandomBook() {
+  const pool = list.value.filter((b) => !b.isFinished);
+  const candidates = pool.length ? pool : list.value;
+  if (!candidates.length) return;
+  const picked = candidates[Math.floor(Math.random() * candidates.length)];
+  previewBookId.value = picked.id;
+}
 const focusedId = ref<number | null>(null);
+
+// Bento "Continue Reading" hero card + Scrolltide-inspired 3D fanned showcase:
+// surface the most recent in-progress book on the default "All books" grid view
+// when no filter is active (falling back to the top book so new/finished
+// libraries still get the showcase stage).
+const heroBook = computed<Book | null>(() => {
+  if (ui.viewMode !== "grid" || ui.query.kind !== "all" || hasLocalFilter.value) return null;
+  return list.value.find((b) => !b.isFinished && b.percent > 0) ?? list.value[0] ?? null;
+});
+const fanBooks = computed<Book[]>(() => {
+  if (!heroBook.value) return [];
+  const rest = list.value.filter((b) => b.id !== heroBook.value!.id);
+  return [heroBook.value, ...rest].slice(0, 5);
+});
+const previewBookId = ref<number | null>(null);
 
 watch(list, (rows) => {
   if (focusedId.value != null && rows.some((b) => b.id === focusedId.value)) return;
@@ -91,202 +173,52 @@ let offImported: (() => void) | null = null;
 const gridRef = ref<HTMLElement | null>(null);
 
 // ── virtualized grid ────────────────────────────────────────────────────────
-// The shelf is rendered in rows of `cols` cards, virtualized so a library of
-// hundreds of books mounts only the rows on screen — a plain v-for mounted
-// every card at once (and every card's cover query with it).
-const MIN_CARD = 128; // the grid's minmax() minimum, in px
-const measuredCols = ref(1);
-// List is always one column. Keep this a computed so a switch to list cannot
-// render one frame of grid columns (that is what stacked the covers).
-const cols = computed(() => (ui.viewMode === "list" ? 1 : measuredCols.value));
-// WKWebView rejects `repeat(var(--grid-cols), …)` unless the property is
-// registered as an <integer>. An inline track list is always valid.
-const rowTracks = computed(() =>
-  ui.viewMode === "list" ? "1fr" : `repeat(${cols.value}, minmax(0, 1fr))`,
-);
-let colObserver: ResizeObserver | null = null;
-
-function measureCols() {
-  const el = gridRef.value;
-  if (!el || ui.viewMode === "list") return;
-  const gap = parseFloat(getComputedStyle(el).getPropertyValue("--list-px")) || 16;
-  // The virtual grid has margin-inline: var(--list-px); count columns against
-  // the cards' actual track, not the scrollport.
-  const width = Math.max(0, el.clientWidth - gap * 2);
-  measuredCols.value = Math.max(1, Math.floor((width + gap) / (MIN_CARD + gap)));
-}
-
-watch([() => ui.viewMode, () => ui.density], async () => {
-  measureCols();
-  gridRef.value && (gridRef.value.scrollTop = 0);
-  await nextTick();
-  virtualizer.value.measure();
-  requestAnimationFrame(() => virtualizer.value.measure());
+const {
+  cols,
+  rowTracks,
+  virtualRows,
+  virtualTotal,
+  rowBooks,
+  rowSig,
+  measureRow,
+  openFocused,
+} = useLibraryGrid({
+  gridRef,
+  list,
+  debouncedFilter,
+  focusedId,
+  hasNextPage: books.hasNextPage,
+  isFetchingNextPage: books.isFetchingNextPage,
+  fetchNextPage: () => books.fetchNextPage(),
+  onRemoveBook: (b) => removeBook(b),
 });
 
-// The whole options object is a computed: TanStack resolves the options'
-// plain values reactively (a bare `count: computed(...)` would hand it a
-// ComputedRef to compare as a number). count here is the plain value each
-// recomputation produces.
-const virtualizer = useVirtualizer<HTMLElement, HTMLElement>(
-  computed(() => ({
-    count: Math.ceil(list.value.length / Math.max(1, cols.value)),
-    getScrollElement: () => gridRef.value,
-    estimateSize: () => (ui.viewMode === "list" ? 56 : 280),
-    overscan: 3,
-    // Scope the key by layout so a 56px list measurement cannot be reused
-    // as a grid row (that is the "books piled on top of each other" bug).
-    getItemKey: (index) => {
-      const id = list.value[index * Math.max(1, cols.value)]?.id ?? `row-${index}`;
-      return `${ui.viewMode}:${ui.density}:${cols.value}:${id}`;
-    },
-    // Always read the box. The default measurer returns a cached height when
-    // called without a ResizeObserver entry, which is how list-row 56px
-    // survived onto the cover wall after a mode switch.
-    measureElement: (el) => el.offsetHeight,
-  })),
-);
-// Guarded: before the scroll container mounts (first render) the virtualizer
-// has no scroll element, and asking it for items then throws. useVirtualizer
-// returns a Ref<Virtualizer>, so its methods go through .value.
-const virtualRows = computed(() => (gridRef.value ? virtualizer.value.getVirtualItems() : []));
-const virtualTotal = computed(() => (gridRef.value ? virtualizer.value.getTotalSize() + 40 : 0));
-
-watch(virtualRows, (rows) => {
-  if (!rows.length || !books.hasNextPage.value || books.isFetchingNextPage.value) return;
-  const last = rows[rows.length - 1];
-  const rowCount = Math.ceil(list.value.length / Math.max(1, cols.value));
-  if (last.index >= rowCount - 4) void books.fetchNextPage();
-});
-// A filter used to show "200+" forever: only the first page loaded until
-// the user scrolled. Pull the rest so the title count can settle.
-watch(
-  [debouncedFilter, () => books.hasNextPage.value, () => books.isFetchingNextPage.value],
-  ([q, more, busy]) => {
-    if (q && more && !busy) void books.fetchNextPage();
-  },
-);
-const rowBooks = (row: number): Book[] => {
-  const start = row * cols.value;
-  return list.value.slice(start, start + cols.value);
-};
-function rowSig(row: number): string {
-  return rowBooks(row)
-    .map((b) =>
-      [
-        b.id,
-        b.isFavorite ? 1 : 0,
-        b.isFinished ? 1 : 0,
-        Math.round(b.percent * 1000),
-        b.title,
-        b.author ?? "",
-        b.collectionId ?? "",
-        (b.tags ?? []).map((tg) => tg.id).join(","),
-      ].join(":"),
-    )
-    .join("|");
-}
-function measureRow(el: Element | ComponentPublicInstance | null) {
-  // The ref callback also fires for component instances; only DOM elements
-  // have a height worth measuring.
-  if (el instanceof HTMLElement) virtualizer.value.measureElement(el);
-}
-
-function openFocused(id: number) {
-  focusedId.value = id;
-  ui.openBook(id);
-}
-
-function focusAt(index: number) {
-  const book = list.value[index];
-  if (!book) return;
-  focusedId.value = book.id;
-  virtualizer.value.scrollToIndex(Math.floor(index / Math.max(1, cols.value)), { align: "auto" });
-}
-
-/** Arrow keys move a focus ring on the cover wall; Enter opens. Opening used
- *  to be the only way to have a selected card, which made arrows a no-op
- *  (selectedBookId also mounts the reader overlay). */
-function onLibraryKeydown(e: KeyboardEvent) {
-  if (ui.middlePane !== "library") return;
-  if (ui.selectedBookId != null || document.querySelector(".reader-overlay")) return;
-  if (document.querySelector(".settings-backdrop, .cp-backdrop, .modal-backdrop, .ctx-menu, .tag-picker, .hl-popover, .image-viewer")) return;
-  const t = e.target;
-  if (t instanceof HTMLElement && t.closest("input, textarea, select, [contenteditable]")) return;
-  const n = list.value.length;
-  if (n === 0) return;
-  if (e.key === "Enter") {
-    if (focusedId.value != null) {
-      e.preventDefault();
-      ui.openBook(focusedId.value);
-    }
-    return;
-  }
-  if (e.key === "Home") {
-    e.preventDefault();
-    focusAt(0);
-    return;
-  }
-  if (e.key === "End") {
-    e.preventDefault();
-    focusAt(n - 1);
-    return;
-  }
-  if (e.key === "Delete" || e.key === "Backspace") {
-    const book = list.value.find((b) => b.id === focusedId.value);
-    if (book) {
-      e.preventDefault();
-      removeBook(book);
-    }
-    return;
-  }
-  const dirs: Record<string, string> = {
-    ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down",
-  };
-  const dir = dirs[e.key];
-  if (!dir) return;
-  const c = cols.value;
-  if (c < 1) return;
-  let cur = list.value.findIndex((b) => b.id === focusedId.value);
-  if (cur < 0) cur = 0;
-  const row = Math.floor(cur / c);
-  const col = cur % c;
-  let target = -1;
-  if (dir === "left" && col > 0) target = cur - 1;
-  else if (dir === "right" && col < c - 1 && cur + 1 < n) target = cur + 1;
-  else if (dir === "up" && row > 0) target = cur - c;
-  else if (dir === "down" && row < Math.ceil(n / c) - 1) target = Math.min(cur + c, n - 1);
-  if (target < 0) return;
+function onLibraryEscape(e: KeyboardEvent) {
+  if (e.key !== "Escape") return;
+  if (!isSelecting.value) return;
+  if (document.querySelector(".cp-backdrop, .settings-backdrop, .modal-backdrop, .ctx-menu, .tag-picker, .reader-overlay")) return;
   e.preventDefault();
-  focusAt(target);
+  e.stopPropagation();
+  clearSelection();
 }
 
 onMounted(() => {
+  window.addEventListener("keydown", onLibraryEscape);
   offLibrary = Events.On("library-changed", () => {
     qc.invalidateQueries({ queryKey: ["books"] });
     qc.invalidateQueries({ queryKey: ["libraryCounts"] });
     qc.invalidateQueries({ queryKey: ["collections"] });
+    qc.invalidateQueries({ queryKey: ["tags"] });
   });
   offImported = Events.On("books-imported", (ev: { data?: unknown }) => {
     const raw = ev && typeof ev === "object" && "data" in ev ? ev.data : ev;
     reportImport(Array.isArray(raw) ? (raw as ImportResult[]) : []);
   });
-  window.addEventListener("keydown", onLibraryKeydown);
-  measureCols();
-  if (gridRef.value) {
-    colObserver = new ResizeObserver(measureCols);
-    colObserver.observe(gridRef.value);
-  }
-  // The virtualizer's own watch can miss the template-ref assignment in some
-  // environments, leaving it without a scroll element (and thus no items).
-  // _willUpdate is idempotent — harmless when it already picked the element up.
-  virtualizer.value._willUpdate();
 });
 onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onLibraryEscape);
   offLibrary?.();
   offImported?.();
-  window.removeEventListener("keydown", onLibraryKeydown);
-  colObserver?.disconnect();
   clearTimeout(filterTimer);
 });
 
@@ -388,6 +320,8 @@ const emptyCopy = computed(() => {
 
 /** A drop onto the window. The webview hands over File objects rather than
  *  paths, so the bytes are shipped across the bridge. */
+const MAX_DROP_BYTES = 200 * 1024 * 1024;
+
 async function onDrop(ev: DragEvent) {
   dragDepth = 0;
   dragging.value = false;
@@ -397,6 +331,14 @@ async function onDrop(ev: DragEvent) {
   try {
     const results: ImportResult[] = [];
     for (const file of files) {
+      if (file.size === 0) {
+        results.push({ fileName: file.name, title: "", bookId: 0, duplicate: false, error: "fileEmpty" });
+        continue;
+      }
+      if (file.size > MAX_DROP_BYTES) {
+        results.push({ fileName: file.name, title: "", bookId: 0, duplicate: false, error: "fileTooLarge" });
+        continue;
+      }
       const bytes = new Uint8Array(await file.arrayBuffer());
       results.push(await api.importBytes(file.name, bytes));
     }
@@ -416,6 +358,20 @@ const shelfPick = ref<{ x: number; y: number; book: Book } | null>(null);
 const collections = useQuery({ queryKey: ["collections"], queryFn: api.listCollections, staleTime: 30_000 });
 const tags = useQuery({ queryKey: ["tags"], queryFn: api.listTags, staleTime: 30_000 });
 const counts = useQuery({ queryKey: ["libraryCounts"], queryFn: api.libraryCounts, staleTime: 30_000 });
+
+const titleEyebrow = computed(() => {
+  if (ui.query.kind === "collection") return t("library.eyebrowShelf");
+  if (ui.query.kind === "tag") return t("library.eyebrowTag");
+  return t("library.eyebrowLibrary");
+});
+
+const timeGreeting = computed(() => {
+  const hr = new Date().getHours();
+  if (hr < 6) return t("library.greetLateNight");
+  if (hr < 12) return t("library.greetMorning");
+  if (hr < 18) return t("library.greetAfternoon");
+  return t("library.greetEvening");
+});
 
 /** Shelf total, not the loaded page. A 450-book library used to say "200+". */
 const titleCount = computed(() => {
@@ -442,7 +398,7 @@ const titleCount = computed(() => {
 });
 
 function openMenu(ev: MouseEvent, book: Book) {
-  menu.value = { x: ev.clientX, y: ev.clientY, book };
+  menu.value = { ...anchorFromEvent(ev), book };
 }
 
 function toggleFlag(book: Book, flag: "finished" | "favorite") {
@@ -487,6 +443,7 @@ function removeBook(book: Book) {
 function menuItems(book: Book): MenuEntry[] {
   return [
     { icon: "book", label: t("library.read"), onClick: () => ui.openBook(book.id) },
+    { icon: "eye", label: t("library.preview"), onClick: () => (previewBookId.value = book.id) },
     {
       icon: book.isFavorite ? "star-fill" : "star",
       label: book.isFavorite ? t("library.unfavorite") : t("library.favorite"),
@@ -539,6 +496,152 @@ function shelfMenuItems(book: Book): MenuEntry[] {
   ];
 }
 
+// ── multi-select batch actions ──
+const selectedIds = ref<Set<number>>(new Set());
+const selectingMode = ref(false);
+const lastAnchorId = ref<number | null>(null);
+const batchShelfPick = ref<{ x: number; y: number } | null>(null);
+const isSelecting = computed(() => selectingMode.value || selectedIds.value.size > 0);
+const selectedBooks = computed(() => list.value.filter((b) => selectedIds.value.has(b.id)));
+const allSelectedFav = computed(() => selectedBooks.value.length > 0 && selectedBooks.value.every((b) => b.isFavorite));
+const allSelectedFinished = computed(() => selectedBooks.value.length > 0 && selectedBooks.value.every((b) => b.isFinished));
+
+function clearSelection() {
+  selectedIds.value = new Set();
+  selectingMode.value = false;
+  lastAnchorId.value = null;
+  batchShelfPick.value = null;
+}
+
+watch([() => ui.query, debouncedFilter, formatFilter], () => {
+  clearSelection();
+});
+
+function toggleBookSelect(book: Book, ev: MouseEvent | KeyboardEvent) {
+  const next = new Set(selectedIds.value);
+  if (ev.shiftKey && lastAnchorId.value != null) {
+    const rows = list.value;
+    const a = rows.findIndex((b) => b.id === lastAnchorId.value);
+    const b = rows.findIndex((b) => b.id === book.id);
+    if (a >= 0 && b >= 0) {
+      const [lo, hi] = a <= b ? [a, b] : [b, a];
+      for (let i = lo; i <= hi; i++) next.add(rows[i].id);
+      selectedIds.value = next;
+      return;
+    }
+  }
+  if (next.has(book.id)) next.delete(book.id);
+  else next.add(book.id);
+  selectedIds.value = next;
+  lastAnchorId.value = book.id;
+}
+
+function selectAllBooks() {
+  selectedIds.value = new Set(list.value.map((b) => b.id));
+}
+
+function rowSelectSig(row: number): string {
+  return `${isSelecting.value ? 1 : 0}:${rowBooks(row).map((b) => (selectedIds.value.has(b.id) ? 1 : 0)).join("")}`;
+}
+
+async function batchToggleFlag(flag: "favorite" | "finished") {
+  const targets = selectedBooks.value;
+  if (!targets.length) return;
+  const next = flag === "favorite" ? !allSelectedFav.value : !allSelectedFinished.value;
+  try {
+    await Promise.all(targets.map((b) => api.setBookFlag(b.id, flag, next)));
+    qc.invalidateQueries({ queryKey: ["books"] });
+    qc.invalidateQueries({ queryKey: ["libraryCounts"] });
+  } catch (e) {
+    reportError(e);
+  }
+}
+
+function openBatchShelfMenu(ev: MouseEvent) {
+  const el = ev.currentTarget as HTMLElement | null;
+  const r = el?.getBoundingClientRect();
+  batchShelfPick.value = r ? { x: r.left, y: Math.max(12, r.top - 8) } : anchorFromEvent(ev);
+}
+
+function batchMoveToShelf(collectionId: number | null) {
+  const ids = [...selectedIds.value];
+  if (!ids.length) return;
+  Promise.all(ids.map((id) => api.setBookCollection(id, collectionId)))
+    .then(() => {
+      qc.invalidateQueries({ queryKey: ["books"] });
+      qc.invalidateQueries({ queryKey: ["collections"] });
+      clearSelection();
+    })
+    .catch(reportError);
+}
+
+function batchShelfMenuItems(): MenuEntry[] {
+  const rows: Collection[] = collections.data.value ?? [];
+  return [
+    {
+      icon: "folder",
+      label: t("library.noShelf"),
+      onClick: () => batchMoveToShelf(null),
+    },
+    ...rows.map((c): MenuEntry => ({
+      icon: "folder",
+      label: c.name,
+      onClick: () => batchMoveToShelf(c.id),
+    })),
+  ];
+}
+
+async function copySelectedReadingList() {
+  const targets = selectedBooks.value;
+  if (!targets.length) return;
+  const lines = targets.map((b) => {
+    const author = b.author ? ` — ${b.author}` : "";
+    const pct = b.isFinished ? t("library.finishedBadge") : `${Math.round(b.percent * 100)}%`;
+    return `- **${b.title}**${author} (${b.format.toUpperCase()}, ${pct})`;
+  });
+  try {
+    if (!(await copyText(lines.join("\n")))) { throw new Error("copy"); }
+    toast.show(t("library.listCopied", { count: targets.length }));
+  } catch (e) {
+    reportError(e);
+  }
+}
+
+function removeSelectedBooks() {
+  const targets = selectedBooks.value;
+  if (!targets.length) return;
+  if (targets.length === 1) {
+    clearSelection();
+    removeBook(targets[0]);
+    return;
+  }
+  const ids = targets.map((b) => b.id);
+  clearSelection();
+  withUndo({
+    text: t("library.deletedN", { count: ids.length }),
+    apply: () => {
+      for (const id of ids) {
+        pendingBookDeletes.add(id);
+        if (ui.selectedBookId === id) ui.openBook(null);
+      }
+      qc.invalidateQueries({ queryKey: ["books"] });
+    },
+    revert: () => {
+      for (const id of ids) pendingBookDeletes.delete(id);
+      qc.invalidateQueries({ queryKey: ["books"] });
+    },
+    commit: () => {
+      Promise.all(ids.map((id) => api.deleteBook(id)))
+        .catch(reportError)
+        .finally(() => {
+          for (const id of ids) pendingBookDeletes.delete(id);
+          qc.invalidateQueries({ queryKey: ["books"] });
+          qc.invalidateQueries({ queryKey: ["libraryCounts"] });
+        });
+    },
+  });
+}
+
 defineExpose({ pickBooks });
 </script>
 
@@ -552,81 +655,196 @@ defineExpose({ pickBooks });
     @drop.prevent="onDrop"
   >
     <header class="list-header">
-      <h1 class="list-title">
-        {{ ui.queryLabel }}
-        <span v-if="titleCount.n" class="count">{{ titleCount.n }}<template v-if="titleCount.more">+</template></span>
-      </h1>
-      <div class="list-meta">
-        <label class="list-meta-search" :class="{ on: ui.filterText.length > 0 }">
-          <Icon name="search" :size="12" />
-          <input
-            type="search"
-            :value="ui.filterText"
-            :placeholder="t('library.filterPlaceholder')"
-            :aria-label="t('library.filterPlaceholder')"
-            @input="ui.setFilterText(($event.target as HTMLInputElement).value)"
-            @keydown.escape.prevent="ui.filterText ? ui.setFilterText('') : undefined"
-          />
-          <button
-            v-if="ui.filterText"
-            type="button"
-            class="list-meta-search-clear"
-            :aria-label="t('library.clearSearch')"
-            :title="t('library.clearSearch')"
-            @click="ui.setFilterText('')"
-          >
-            <Icon name="x" :size="11" />
-          </button>
-        </label>
-        <button
-          class="list-meta-btn"
-          :class="{ on: ui.viewMode === 'grid' }"
-          :aria-pressed="ui.viewMode === 'grid'"
-          :title="t('settings.appearance.listStyleGrid')"
-          :aria-label="t('settings.appearance.listStyleGrid')"
-          @click="ui.setViewMode('grid')"
-        >
-          <Icon name="grid" :size="13" />
-        </button>
-        <button
-          class="list-meta-btn"
-          :class="{ on: ui.viewMode === 'list' }"
-          :aria-pressed="ui.viewMode === 'list'"
-          :title="t('settings.appearance.listStyleList')"
-          :aria-label="t('settings.appearance.listStyleList')"
-          @click="ui.setViewMode('list')"
-        >
-          <Icon name="list" :size="13" />
-        </button>
-        <div class="library-sort" ref="sortEl">
-          <button
-            class="list-meta-btn"
-            @click="sortOpen = !sortOpen"
-            :aria-expanded="sortOpen"
-            aria-haspopup="menu"
-            :title="t('library.sort')"
-          >
-            <Icon name="list" :size="13" />
-            {{ t(`library.sort_${ui.bookSort}`) }}
-          </button>
-          <div v-if="sortOpen" class="ctx-menu library-sort-menu" role="menu" @keydown="onSortKey">
+      <div class="list-header-top">
+        <div class="list-title-group">
+          <div class="library-eyebrow-row">
+            <span class="list-eyebrow">{{ titleEyebrow }}</span>
+            <span class="library-greeting">· {{ timeGreeting }}</span>
+          </div>
+          <h1 class="list-title">
+            {{ ui.queryLabel }}
+            <span v-if="titleCount.n" class="count">{{ titleCount.n }}<template v-if="titleCount.more">+</template></span>
+          </h1>
+        </div>
+        <div class="list-meta">
+          <label class="list-meta-search" :class="{ on: ui.filterText.length > 0 }">
+            <Icon name="search" :size="12" />
+            <input
+              type="search"
+              :value="ui.filterText"
+              :placeholder="t('library.filterPlaceholder')"
+              :aria-label="t('library.filterPlaceholder')"
+              @input="ui.setFilterText(($event.target as HTMLInputElement).value)"
+              @keydown.escape.prevent="ui.filterText ? ui.setFilterText('') : undefined"
+            />
             <button
-              v-for="s in SORTS"
-              :key="s"
-              class="ctx-item"
-              role="menuitemradio"
-              :aria-checked="ui.bookSort === s"
-              @click="ui.setBookSort(s); sortOpen = false"
+              v-if="ui.filterText"
+              type="button"
+              class="list-meta-search-clear"
+              :aria-label="t('library.clearSearch')"
+              :title="t('library.clearSearch')"
+              @click="ui.setFilterText('')"
             >
-              {{ t(`library.sort_${s}`) }}
-              <Icon v-if="ui.bookSort === s" name="check" :size="13" />
+              <Icon name="x" :size="11" />
+            </button>
+          </label>
+          <div class="library-view-seg" role="group" :aria-label="t('settings.appearance.listStyle')">
+            <button
+              type="button"
+              class="list-meta-btn"
+              :class="{ on: ui.viewMode === 'grid' }"
+              :aria-pressed="ui.viewMode === 'grid'"
+              :title="t('settings.appearance.listStyleGrid')"
+              :aria-label="t('settings.appearance.listStyleGrid')"
+              @click="ui.setViewMode('grid')"
+            >
+              <Icon name="grid" :size="13" />
+            </button>
+            <button
+              type="button"
+              class="list-meta-btn"
+              :class="{ on: ui.viewMode === 'list' }"
+              :aria-pressed="ui.viewMode === 'list'"
+              :title="t('settings.appearance.listStyleList')"
+              :aria-label="t('settings.appearance.listStyleList')"
+              @click="ui.setViewMode('list')"
+            >
+              <Icon name="list" :size="13" />
             </button>
           </div>
+          <button
+            v-if="list.length > 1"
+            type="button"
+            class="list-meta-btn library-random-btn"
+            :title="t('library.randomPick')"
+            @click="pickRandomBook"
+          >
+            <Icon name="sparkle" :size="12" />
+            {{ t("library.randomPick") }}
+          </button>
+          <button
+            v-if="list.length > 0"
+            type="button"
+            class="list-meta-btn"
+            :class="{ on: isSelecting }"
+            :aria-pressed="isSelecting"
+            @click="isSelecting ? clearSelection() : (selectingMode = true)"
+          >
+            <Icon name="check" :size="13" />
+            {{ t("library.select") }}
+          </button>
+          <div class="library-sort" ref="sortEl">
+            <button
+              type="button"
+              class="list-meta-btn"
+              @click="sortOpen = !sortOpen"
+              :aria-expanded="sortOpen"
+              aria-haspopup="menu"
+              :title="t('library.sort')"
+            >
+              <Icon name="sort" :size="13" />
+              {{ t(`library.sort_${ui.bookSort}`) }}
+            </button>
+            <div v-if="sortOpen" class="ctx-menu library-sort-menu" role="menu" @keydown="onSortKey">
+              <button
+                type="button"
+                v-for="s in SORTS"
+                :key="s"
+                class="ctx-item"
+                role="menuitemradio"
+                :aria-checked="ui.bookSort === s"
+                @click="ui.setBookSort(s); sortOpen = false"
+              >
+                {{ t(`library.sort_${s}`) }}
+                <Icon v-if="ui.bookSort === s" name="check" :size="13" />
+              </button>
+            </div>
+          </div>
         </div>
-        <button class="list-meta-btn primary" @click="pickBooks" :disabled="importing">
-          <Icon name="plus" :size="13" />
-          {{ t("library.addBooks") }}
-        </button>
+      </div>
+      <div v-if="rawList.length > 0" class="library-strip-row">
+        <div class="library-format-strip" role="group" :aria-label="t('studio.allFormats')">
+          <button
+            v-for="fmt in visibleFormats"
+            :key="fmt"
+            type="button"
+            class="library-format-pill"
+            :class="{ active: formatFilter === fmt }"
+            @click="formatFilter = fmt"
+          >
+            <span class="library-format-name">{{ fmt === 'all' ? t('studio.allFormats') : fmt.toUpperCase() }}</span>
+            <span class="library-format-count">{{ formatCounts[fmt] ?? 0 }}</span>
+          </button>
+          <button
+            v-if="canFilterUnread && (unreadCount > 0 || unreadOnly)"
+            type="button"
+            class="library-unread-pill"
+            :class="{ active: unreadOnly }"
+            :aria-pressed="unreadOnly"
+            @click="unreadOnly = !unreadOnly"
+          >
+            <span class="library-format-name">{{ t('library.unread') }}</span>
+            <span class="library-format-count">{{ unreadCount }}</span>
+          </button>
+          <button
+            v-if="canFilterUnread && (favCount > 0 || favOnly)"
+            type="button"
+            class="library-unread-pill"
+            :class="{ active: favOnly }"
+            :aria-pressed="favOnly"
+            @click="favOnly = !favOnly"
+          >
+            <span class="library-format-name">{{ t('smart.favorite') }}</span>
+            <span class="library-format-count">{{ favCount }}</span>
+          </button>
+          <button
+            v-if="hasLocalFilter && list.length > 0"
+            type="button"
+            class="library-filter-summary"
+            :title="t('library.resetFilters')"
+            @click="resetAllLocalFilters"
+          >
+            <span>{{ t('library.showingCount', { shown: list.length, total: rawList.length }) }}</span>
+            <Icon name="x" :size="10" />
+          </button>
+        </div>
+        <div
+          v-if="ui.query.kind === 'all' && counts.data.value && counts.data.value.all > 0"
+          class="library-pulse-strip"
+        >
+          <button
+            type="button"
+            class="library-pulse-chip"
+            @click="ui.select({ kind: 'reading' }, t('smart.reading'))"
+          >
+            <span class="library-pulse-dot" aria-hidden="true" />
+            {{ t("library.pulseReading", { n: counts.data.value.reading }) }}
+          </button>
+          <button
+            type="button"
+            class="library-pulse-chip"
+            @click="ui.select({ kind: 'finished' }, t('smart.finished'))"
+          >
+            {{ t("library.pulseFinished", { done: counts.data.value.finished, total: counts.data.value.all }) }}
+          </button>
+          <button
+            v-if="counts.data.value.highlights > 0"
+            type="button"
+            class="library-pulse-chip"
+            @click="ui.showHighlights()"
+          >
+            <Icon name="highlighter" :size="11" />
+            {{ t("library.pulseHighlights", { n: counts.data.value.highlights }) }}
+          </button>
+          <button
+            type="button"
+            class="library-pulse-chip"
+            @click="ui.showStats()"
+          >
+            <Icon name="chart" :size="11" />
+            {{ t("smart.stats") }}
+          </button>
+        </div>
       </div>
     </header>
 
@@ -642,7 +860,7 @@ defineExpose({ pickBooks });
       <div v-else-if="books.isError.value" class="empty">
         <div class="glyph"><Icon name="alert" :size="22" /></div>
         <div>{{ t("library.loadError") }}</div>
-        <button class="empty-retry" @click="books.refetch()">
+        <button type="button" class="empty-retry" @click="books.refetch()">
           <Icon name="refresh" :size="12" />
           {{ t("common.retry") }}
         </button>
@@ -650,16 +868,40 @@ defineExpose({ pickBooks });
 
       <div v-else-if="!list.length" class="empty">
         <div class="glyph"><Icon name="book" :size="22" /></div>
-        <div v-if="ui.filterText">
+        <template v-if="ui.filterText">
           <div class="empty-title">{{ t("library.noMatches") }}</div>
-          <button class="empty-retry" @click="ui.setFilterText('')">
-            {{ t("library.clearSearch") }}
+          <div class="empty-actions">
+            <button
+              v-if="formatFilter !== 'all'"
+              type="button"
+              class="empty-retry primary"
+              @click="ui.setFilterText(''); formatFilter = 'all'"
+            >
+              {{ t("library.resetFilters") }}
+            </button>
+            <button type="button" class="empty-retry" @click="ui.setFilterText('')">
+              {{ t("library.clearSearch") }}
+            </button>
+            <button
+              v-if="formatFilter !== 'all'"
+              type="button"
+              class="empty-retry"
+              @click="formatFilter = 'all'"
+            >
+              {{ t("studio.resetFormat") }}
+            </button>
+          </div>
+        </template>
+        <template v-else-if="formatFilter !== 'all' || unreadOnly || favOnly">
+          <div class="empty-title">{{ formatFilter !== 'all' ? t("studio.noFormatMatches") : t("library.noMatches") }}</div>
+          <button type="button" class="empty-retry" @click="resetAllLocalFilters">
+            {{ t("library.resetFilters") }}
           </button>
-        </div>
+        </template>
         <template v-else>
           <div class="empty-title">{{ emptyCopy.title }}</div>
           <div class="empty-hint">{{ emptyCopy.hint }}</div>
-          <button v-if="emptyCopy.add" class="empty-retry" @click="pickBooks" :disabled="importing">
+          <button type="button" v-if="emptyCopy.add" class="empty-retry" @click="pickBooks" :disabled="importing">
             <Icon name="plus" :size="12" />
             {{ t("library.addBooks") }}
           </button>
@@ -669,36 +911,106 @@ defineExpose({ pickBooks });
       <!-- Virtualized rows: only the rows inside the scroll window (plus
            overscan) mount, so a big library does not build every card and its
            cover query at once. -->
-      <div
-        v-else
-        :key="ui.viewMode"
-        class="library-grid-virtual"
-        :class="{ 'as-list': ui.viewMode === 'list' }"
-        :style="{ height: virtualTotal + 'px' }"
-      >
+      <template v-else>
+        <ShelfShowcase
+          v-if="heroBook"
+          :hero-book="heroBook"
+          :fan-books="fanBooks"
+          @open="openFocused"
+          @preview="(id: number) => (previewBookId = id)"
+          @details="(id: number) => emit('details', id)"
+        />
+
         <div
-          v-for="vrow in virtualRows"
-          :key="String(vrow.key)"
-          v-memo="[vrow.key, vrow.start, vrow.size, rowTracks, focusedId, rowSig(vrow.index)]"
-          :data-index="vrow.index"
-          :ref="measureRow"
-          class="library-row"
-          :style="{
-            transform: `translateY(${vrow.start}px)`,
-            gridTemplateColumns: rowTracks,
-          }"
+          :key="ui.viewMode"
+          class="library-grid-virtual"
+          :class="{ 'as-list': ui.viewMode === 'list' }"
+          :style="{ height: virtualTotal + 'px' }"
         >
-          <BookCard
-            v-for="b in rowBooks(vrow.index)"
-            :key="b.id"
-            :book="b"
-            :selected="focusedId === b.id"
-            @open="openFocused(b.id)"
-            @menu="(ev: MouseEvent) => openMenu(ev, b)"
-          />
+          <div
+            v-for="vrow in virtualRows"
+            :key="String(vrow.key)"
+            v-memo="[vrow.key, vrow.start, vrow.size, rowTracks, focusedId, rowSig(vrow.index), rowSelectSig(vrow.index)]"
+            :data-index="vrow.index"
+            :ref="measureRow"
+            class="library-row"
+            :style="{
+              transform: `translateY(${vrow.start}px)`,
+              gridTemplateColumns: rowTracks,
+            }"
+          >
+            <BookCard
+              v-for="b in rowBooks(vrow.index)"
+              :key="b.id"
+              :book="b"
+              :selected="focusedId === b.id"
+              :checkable="true"
+              :selecting="isSelecting"
+              :checked="selectedIds.has(b.id)"
+              @open="openFocused(b.id)"
+              @preview="previewBookId = b.id"
+              @menu="(ev: MouseEvent) => openMenu(ev, b)"
+              @toggle-flag="(flag) => toggleFlag(b, flag)"
+              @toggle="(ev: MouseEvent | KeyboardEvent) => toggleBookSelect(b, ev)"
+            />
+          </div>
         </div>
-      </div>
+        <button
+          v-if="ui.viewMode === 'grid' && !hasLocalFilter && ui.query.kind === 'all'"
+          type="button"
+          class="library-import-strip"
+          :disabled="importing"
+          @click="pickBooks"
+        >
+          <Icon name="plus" :size="14" />
+          <span>{{ t("library.importLocalBooks") }}</span>
+          <span class="library-import-formats">EPUB · MOBI · AZW3 · PDF · TXT · MD</span>
+        </button>
+      </template>
     </div>
+
+    <Transition name="hlsel-pop">
+      <div
+        v-if="selectedIds.size > 0"
+        class="hlsel-bar libsel-bar"
+        role="toolbar"
+        :aria-label="t('library.selectedCount', { count: selectedIds.size })"
+      >
+        <span class="hlsel-count">{{ t("library.selectedCount", { count: selectedIds.size }) }}</span>
+        <button type="button" class="s-btn" @click="selectAllBooks">
+          {{ t("library.selectAll") }}
+        </button>
+        <button type="button" class="s-btn" @click="openBatchShelfMenu">
+          <Icon name="folder" :size="12" />
+          {{ t("library.moveToShelf") }}
+        </button>
+        <button type="button" class="s-btn" @click="batchToggleFlag('favorite')">
+          <Icon :name="allSelectedFav ? 'star-fill' : 'star'" :size="12" />
+          {{ allSelectedFav ? t("library.unfavorite") : t("library.favorite") }}
+        </button>
+        <button type="button" class="s-btn" @click="batchToggleFlag('finished')">
+          <Icon name="check" :size="12" />
+          {{ allSelectedFinished ? t("library.markUnfinished") : t("library.markFinished") }}
+        </button>
+        <button type="button" class="s-btn" @click="copySelectedReadingList">
+          <Icon name="copy" :size="12" />
+          {{ t("library.copyList") }}
+        </button>
+        <button type="button" class="s-btn hlsel-del" @click="removeSelectedBooks">
+          <Icon name="trash" :size="12" />
+          {{ t("common.delete") }}
+        </button>
+        <button
+          type="button"
+          class="hlsel-close"
+          :title="t('common.cancel')"
+          :aria-label="t('common.cancel')"
+          @click="clearSelection"
+        >
+          <Icon name="x" :size="13" />
+        </button>
+      </div>
+    </Transition>
 
     <div v-if="dragging" class="library-drop-veil" aria-hidden="true">
       <Icon name="plus" :size="26" />
@@ -726,6 +1038,19 @@ defineExpose({ pickBooks });
       :y="shelfPick.y"
       :items="shelfMenuItems(shelfPick.book)"
       :on-close="() => (shelfPick = null)"
+    />
+    <ContextMenu
+      v-if="batchShelfPick"
+      :x="batchShelfPick.x"
+      :y="batchShelfPick.y"
+      :items="batchShelfMenuItems()"
+      :on-close="() => (batchShelfPick = null)"
+    />
+    <BookPreviewModal
+      v-if="previewBookId != null"
+      :book-id="previewBookId"
+      @close="previewBookId = null"
+      @edit-details="(id: number) => emit('details', id)"
     />
   </section>
 </template>

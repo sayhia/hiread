@@ -7,21 +7,34 @@
 // Lives behind a Teleport so its fixed overlay escapes any transformed/
 // overflow-clipped ancestor. The parent keeps it mounted and toggles `open`.
 
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useQuery } from "@tanstack/vue-query";
 import { useI18n } from "vue-i18n";
 import * as api from "../api";
 import { useUi } from "../stores/ui";
-import { modCombo } from "../lib/platform";
-import type { Book, SearchHit } from "../types";
+import { isMac, modCombo } from "../lib/platform";
+import { sanitizeSnippet } from "../lib/sanitizeSnippet";
+import type { Book, Collection, SearchHit, Tag } from "../types";
 import Icon, { type IconName } from "./Icon.vue";
 import { useFocusTrap } from "../composables/useFocusTrap";
+import { useEscapeKey } from "../composables/useEscapeKey";
 
-export type CommandAction = "add-books" | "settings" | "ai" | "focus" | "highlights";
+export type CommandAction =
+  | "add-books"
+  | "settings"
+  | "ai"
+  | "focus"
+  | "highlights"
+  | "stats"
+  | "theme"
+  | "view-all"
+  | "view-reading"
+  | "view-favorite"
+  | "view-finished";
 
 interface Item {
   id: string;
-  group: "action" | "book" | "passage";
+  group: "action" | "shelf" | "book" | "passage";
   icon: IconName | null;
   label: string;
   hint?: string;
@@ -41,8 +54,19 @@ const emit = defineEmits<{
 const ACTIONS: { icon: IconName; labelKey: string; hint: string; action: CommandAction }[] = [
   { icon: "plus", labelKey: "commandPalette.actionAddBooks", hint: modCombo("O"), action: "add-books" },
   { icon: "sparkle", labelKey: "commandPalette.actionAi", hint: "", action: "ai" },
+  { icon: "books", labelKey: "commandPalette.actionViewAll", hint: "", action: "view-all" },
+  { icon: "book", labelKey: "commandPalette.actionViewReading", hint: "", action: "view-reading" },
+  { icon: "star", labelKey: "commandPalette.actionViewFavorites", hint: "", action: "view-favorite" },
+  { icon: "check-all", labelKey: "commandPalette.actionViewFinished", hint: "", action: "view-finished" },
   { icon: "highlighter", labelKey: "commandPalette.actionHighlights", hint: "", action: "highlights" },
+  { icon: "chart", labelKey: "commandPalette.actionStats", hint: "", action: "stats" },
   { icon: "focus", labelKey: "commandPalette.actionFocus", hint: "F", action: "focus" },
+  {
+    icon: "sun",
+    labelKey: "commandPalette.actionToggleTheme",
+    hint: isMac ? "⌘⇧D" : "Ctrl+Shift+D",
+    action: "theme",
+  },
   { icon: "settings", labelKey: "commandPalette.actionOpenSettings", hint: modCombo(","), action: "settings" },
 ];
 
@@ -62,6 +86,7 @@ const cpRef = ref<HTMLDivElement | null>(null);
 let keyboardNav = false;
 
 useFocusTrap(cpRef, computed(() => props.open));
+useEscapeKey(() => emit("close"), () => props.open);
 
 let focusTimer: number | undefined;
 let trigger: HTMLElement | null = null;
@@ -98,16 +123,7 @@ watch(query, (q) => {
   debounceTimer = window.setTimeout(() => (debounced.value = next), 180);
 });
 
-function onWindowEsc(e: KeyboardEvent) {
-  if (!props.open || e.key !== "Escape") return;
-  e.preventDefault();
-  e.stopPropagation();
-  emit("close");
-}
-
-onMounted(() => window.addEventListener("keydown", onWindowEsc, true));
 onBeforeUnmount(() => {
-  window.removeEventListener("keydown", onWindowEsc, true);
   window.clearTimeout(focusTimer);
   window.clearTimeout(debounceTimer);
 });
@@ -129,6 +145,20 @@ const allBooks = useQuery({
 
 // Passage search only runs once there is something to search for: an FTS query
 // over every book in the library is not free.
+const collections = useQuery({
+  queryKey: ["cp-collections"],
+  queryFn: api.listCollections,
+  enabled: computed(() => props.open),
+  staleTime: 30_000,
+});
+
+const tags = useQuery({
+  queryKey: ["cp-tags"],
+  queryFn: api.listTags,
+  enabled: computed(() => props.open),
+  staleTime: 30_000,
+});
+
 const passages = useQuery({
   queryKey: ["cp-search", debounced],
   queryFn: () => api.searchLibrary(debounced.value, null, 8),
@@ -137,7 +167,7 @@ const passages = useQuery({
 });
 
 const items = computed<Item[]>(() => {
-  const q = debounced.value.toLowerCase();
+  const q = query.value.trim().toLowerCase();
   const out: Item[] = [];
 
   for (const a of ACTIONS) {
@@ -146,11 +176,108 @@ const items = computed<Item[]>(() => {
     out.push({
       id: `act-${a.action}`,
       group: "action",
-      icon: a.icon,
+      icon: a.action === "theme" ? (ui.resolvedTheme === "dark" ? "sun" : "moon") : a.icon,
       label,
       hint: a.hint,
       run: () => emit("action", a.action),
     });
+  }
+
+  // Instant client-side workspace commands (layout switch + new AI chat)
+  const toggleViewLabel = t("commandPalette.actionToggleView");
+  if (!q || toggleViewLabel.toLowerCase().includes(q)) {
+    out.push({
+      id: "act-toggle-view",
+      group: "action",
+      icon: ui.viewMode === "grid" ? "list" : "grid",
+      label: toggleViewLabel,
+      hint: ui.viewMode === "grid" ? t("settings.appearance.listStyleList") : t("settings.appearance.listStyleGrid"),
+      run: () => ui.setViewMode(ui.viewMode === "grid" ? "list" : "grid"),
+    });
+  }
+  const newAiChatLabel = t("commandPalette.actionAiChat");
+  if (!q || newAiChatLabel.toLowerCase().includes(q)) {
+    out.push({
+      id: "act-ai-chat",
+      group: "action",
+      icon: "sparkle",
+      label: newAiChatLabel,
+      run: () => ui.requestAi(undefined, "chat"),
+    });
+  }
+  const cycleDensityLabel = t("commandPalette.actionCycleDensity");
+  if (!q || cycleDensityLabel.toLowerCase().includes(q)) {
+    const order = ["compact", "cozy", "spacious"] as const;
+    const nextDensity = order[(order.indexOf(ui.density) + 1) % order.length];
+    out.push({
+      id: "act-cycle-density",
+      group: "action",
+      icon: "list",
+      label: cycleDensityLabel,
+      hint: t(`settings.appearance.density${nextDensity[0].toUpperCase()}${nextDensity.slice(1)}`),
+      run: () => ui.setDensity(nextDensity),
+    });
+  }
+  const toggleCoversLabel = t("settings.appearance.showCovers");
+  if (!q || toggleCoversLabel.toLowerCase().includes(q)) {
+    out.push({
+      id: "act-toggle-covers",
+      group: "action",
+      icon: "eye",
+      label: toggleCoversLabel,
+      hint: ui.prefs.showCovers ? t("reader.autoOn") : t("reader.autoOff"),
+      run: () => ui.setPref({ showCovers: !ui.prefs.showCovers }),
+    });
+  }
+  const allLoadedBooks = allBooks.data.value ?? [];
+  const randomBookLabel = t("commandPalette.actionRandomBook");
+  if (allLoadedBooks.length > 0 && (!q || randomBookLabel.toLowerCase().includes(q))) {
+    out.push({
+      id: "act-random-book",
+      group: "action",
+      icon: "refresh",
+      label: randomBookLabel,
+      run: () => {
+        const pool = allLoadedBooks.filter((b) => !b.isFinished);
+        const cands = pool.length ? pool : allLoadedBooks;
+        const pick = cands[Math.floor(Math.random() * cands.length)];
+        if (pick) emit("navigateBook", pick.id);
+      },
+    });
+  }
+
+  if (q) {
+    const matchedCollections: Collection[] = (collections.data.value ?? []).filter((c) =>
+      c.name.toLowerCase().includes(q),
+    );
+    const matchedTags: Tag[] = (tags.data.value ?? []).filter((tg) =>
+      tg.name.toLowerCase().includes(q),
+    );
+    let shelfAdded = 0;
+    for (const c of matchedCollections) {
+      if (shelfAdded >= 6) break;
+      shelfAdded++;
+      out.push({
+        id: `col-${c.id}`,
+        group: "shelf",
+        icon: "folder",
+        label: c.name,
+        hint: c.bookCount > 0 ? String(c.bookCount) : undefined,
+        run: () => ui.select({ kind: "collection", value: c.id }, c.name),
+      });
+    }
+    for (const tg of matchedTags) {
+      if (shelfAdded >= 6) break;
+      shelfAdded++;
+      out.push({
+        id: `tag-${tg.id}`,
+        group: "shelf",
+        icon: "tag",
+        label: `#${tg.name}`,
+        hint: tg.bookCount > 0 ? String(tg.bookCount) : undefined,
+        run: () => ui.select({ kind: "tag", value: tg.id }, tg.name),
+      });
+    }
   }
 
   const matchedBooks: Book[] = (allBooks.data.value ?? [])
@@ -162,12 +289,18 @@ const items = computed<Item[]>(() => {
     )
     .slice(0, 6);
   for (const bk of matchedBooks) {
+    const statusTag = bk.isFinished
+      ? t("library.finishedBadge")
+      : bk.percent > 0
+        ? `${Math.round(bk.percent * 100)}%`
+        : bk.format.toUpperCase();
+    const hint = [bk.author, statusTag].filter(Boolean).join(" · ");
     out.push({
       id: `book-${bk.id}`,
       group: "book",
       icon: bk.isFavorite ? "star-fill" : "book",
       label: bk.title,
-      hint: bk.author ?? "",
+      hint,
       run: () => emit("navigateBook", bk.id),
     });
   }
@@ -248,7 +381,7 @@ const handleKey = (e: KeyboardEvent) => {
     // `isComposing` skips the Enter that only confirms an IME candidate (CJK
     // search input) — without it the first result fires mid-typing.
     e.preventDefault();
-    const it = items.value[active.value];
+    const it = flatItems.value[active.value];
     if (it) run(it);
   } else if (e.key === "Escape") {
     e.preventDefault();
@@ -257,18 +390,38 @@ const handleKey = (e: KeyboardEvent) => {
   }
 };
 
-// The flat index of an item in render order, so hover/aria-activedescendant
-// line up across the three groups. Recomputed as a map keyed by item id.
-const flatIndex = computed(() => {
-  const map: Record<string, number> = {};
-  let i = -1;
-  for (const group of ["action", "book", "passage"] as const) {
+const orderedGroups = computed<{ key: Item["group"]; title: string }[]>(() => {
+  const searching = query.value.trim().length > 0;
+  if (!searching) {
+    return [
+      { key: "book", title: t("commandPalette.groupRecentBooks") },
+      { key: "action", title: t("commandPalette.groupActions") },
+    ];
+  }
+  return [
+    { key: "action", title: t("commandPalette.groupActions") },
+    { key: "shelf", title: t("commandPalette.groupShelves") },
+    { key: "book", title: t("commandPalette.groupBooks") },
+    { key: "passage", title: t("commandPalette.groupPassages") },
+  ];
+});
+
+// Flat item order matching the rendered groups, so keyboard nav and Enter stay in sync.
+const flatItems = computed<Item[]>(() => {
+  const out: Item[] = [];
+  for (const grp of orderedGroups.value) {
     for (const it of items.value) {
-      if (it.group !== group) continue;
-      i++;
-      map[it.id] = i;
+      if (it.group === grp.key) out.push(it);
     }
   }
+  return out;
+});
+
+const flatIndex = computed(() => {
+  const map: Record<string, number> = {};
+  flatItems.value.forEach((it, idx) => {
+    map[it.id] = idx;
+  });
   return map;
 });
 
@@ -278,7 +431,14 @@ const groupItems = (key: Item["group"]) => items.value.filter((i) => i.group ===
 <template>
   <Teleport to="body">
     <div v-if="open" class="cp-backdrop" @click="emit('close')">
-      <div class="cp" ref="cpRef" @click.stop>
+      <div
+        class="cp"
+        ref="cpRef"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="t('sidebar.search')"
+        @click.stop
+      >
         <div class="cp-input">
           <Icon name="search" :size="16" />
           <input
@@ -294,9 +454,22 @@ const groupItems = (key: Item["group"]) => items.value.filter((i) => i.group ===
             :aria-activedescendant="items.length > 0 ? `cp-option-${active}` : undefined"
             aria-autocomplete="list"
           />
-          <span class="cp-esc">ESC</span>
+          <button
+            v-if="query"
+            type="button"
+            class="cp-clear"
+            :aria-label="t('library.clearSearch')"
+            :title="t('library.clearSearch')"
+            @click="query = ''; inputRef?.focus()"
+          >
+            <Icon name="x" :size="12" />
+          </button>
+          <span class="cp-esc" aria-hidden="true">ESC</span>
         </div>
-        <div class="cp-list" id="cp-listbox" role="listbox" ref="listRef">
+        <div class="sr-only" role="status" aria-live="polite">
+          {{ t("commandPalette.resultsCount", { count: items.length }) }}
+        </div>
+        <div class="cp-list" id="cp-listbox" role="listbox" :aria-label="t('commandPalette.resultsLabel')" ref="listRef">
           <div v-if="items.length === 0" class="cp-empty">
             <template v-if="passages.isFetching.value">{{ t("commandPalette.searching") }}</template>
             <template v-else-if="passages.isError.value && debounced.length > 0">
@@ -305,15 +478,21 @@ const groupItems = (key: Item["group"]) => items.value.filter((i) => i.group ===
                 {{ t("commandPalette.searchRetry") }}
               </button>
             </template>
-            <template v-else>{{ t("commandPalette.noResults") }}</template>
+            <template v-else>
+              <span>{{ t("commandPalette.noResults") }}</span>
+              <button
+                v-if="query"
+                type="button"
+                class="empty-retry"
+                @click="query = ''; inputRef?.focus()"
+              >
+                {{ t("library.clearSearch") }}
+              </button>
+            </template>
           </div>
           <template v-else>
             <template
-              v-for="grp in [
-                { key: 'action', title: t('commandPalette.groupActions') },
-                { key: 'book', title: t('commandPalette.groupBooks') },
-                { key: 'passage', title: t('commandPalette.groupPassages') },
-              ]"
+              v-for="grp in orderedGroups"
               :key="grp.key"
             >
               <div
@@ -321,7 +500,10 @@ const groupItems = (key: Item["group"]) => items.value.filter((i) => i.group ===
                 role="group"
                 :aria-label="grp.title"
               >
-                <div class="cp-group-title" aria-hidden="true">{{ grp.title }}</div>
+                <div class="cp-group-title" aria-hidden="true">
+                  <span>{{ grp.title }}</span>
+                  <span class="cp-group-count">{{ groupItems(grp.key as Item['group']).length }}</span>
+                </div>
                 <div
                   v-for="it in groupItems(grp.key as Item['group'])"
                   :key="it.id"
@@ -338,7 +520,7 @@ const groupItems = (key: Item["group"]) => items.value.filter((i) => i.group ===
                   </span>
                   <span class="cp-label">
                     {{ it.label }}
-                    <span v-if="it.snippet" class="cp-snippet" v-html="it.snippet" />
+                    <span v-if="it.snippet" class="cp-snippet" v-html="sanitizeSnippet(it.snippet)" />
                   </span>
                   <span v-if="it.hint" class="cp-hint">{{ it.hint }}</span>
                 </div>
@@ -373,7 +555,8 @@ const groupItems = (key: Item["group"]) => items.value.filter((i) => i.group ===
           <span> <kbd>⏎</kbd> {{ t("commandPalette.footerOpen") }} </span>
           <span> <kbd>esc</kbd> {{ t("commandPalette.footerClose") }} </span>
           <div style="flex: 1" />
-          <span>{{ t("commandPalette.footerHint") }}</span>
+          <span v-if="query.trim()" class="cp-total-count">{{ t("commandPalette.resultsCount", { count: items.length }) }}</span>
+          <span v-else>{{ t("commandPalette.footerHint") }}</span>
         </div>
       </div>
     </div>

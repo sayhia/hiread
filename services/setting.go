@@ -1,6 +1,8 @@
 package services
 
 import (
+	"errors"
+	"io"
 	"os"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -73,6 +75,34 @@ func (s *SettingService) ExportReading(content string) (string, error) {
 	return path, nil
 }
 
+// A settings file is small; anything the size of a book here is not one.
+const maxReadingImportBytes = 1 << 20
+
+var errReadingImportTooLarge = errors.New("reading import file too large")
+
+func readReadingImportFile(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() > maxReadingImportBytes {
+		return nil, errReadingImportTooLarge
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxReadingImportBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxReadingImportBytes {
+		return nil, errReadingImportTooLarge
+	}
+	return data, nil
+}
+
 // ImportReading reads a settings file back. The frontend decides what to do
 // with what is in it — this only hands over the text, because what a reading
 // setting *is* is described there and nowhere here.
@@ -86,17 +116,11 @@ func (s *SettingService) ImportReading() (string, error) {
 	if paths == "" {
 		return "", nil
 	}
-	// A settings file is small; anything the size of a book here is not one.
-	const maxSize = 1 << 20
-	info, err := os.Stat(paths)
+	data, err := readReadingImportFile(paths)
 	if err != nil {
-		return "", apperr.Wrap("readingImport", err)
-	}
-	if info.Size() > maxSize {
-		return "", apperr.Codef("readingImport", "file is too large to be a settings file")
-	}
-	data, err := os.ReadFile(paths)
-	if err != nil {
+		if errors.Is(err, errReadingImportTooLarge) {
+			return "", apperr.Codef("readingImport", "file is too large to be a settings file")
+		}
 		return "", apperr.Wrap("readingImport", err)
 	}
 	return string(data), nil

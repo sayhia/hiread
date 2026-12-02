@@ -1,0 +1,4130 @@
+/* ====== Reader ====== */
+.reader {
+  background: var(--sheet);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+  /* Paper changes (theme, colour) should wash in, not snap. */
+  transition: background-color .3s ease;
+}
+
+/* Reading-progress bar — a thin moonlight rule pinned to the top of the reader
+   that fills as you scroll the article. */
+.reader-progress {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 2.5px;
+  z-index: 12;
+  pointer-events: none;
+}
+.reader-progress-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: var(--accent);
+  transition: transform .08s linear;
+}
+
+/* ── a reach-zone for chrome that has stepped aside ────────────────────────
+   Focus mode hides the bar. The bar cannot then be hovered, so this strip at
+   the top of the reader is what the pointer finds first — a few pixels, under
+   the overlay's close button, and inert unless focus mode is on. */
+.reader-chrome-hotzone {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 48px;
+  height: 28px;
+  z-index: 2;
+  pointer-events: none;
+}
+:root[data-platform="mac"][data-native-chrome="true"] .reader-overlay .reader-chrome-hotzone { height: 52px; }
+:root[data-focus="true"] .reader-chrome-hotzone { pointer-events: auto; }
+
+/* ── immersive chrome (text reader v2) ─────────────────────────────────────
+   Frosted top bar that slides away while reading, title stack in the centre,
+   primary actions on the right, secondary under ···. */
+.reader-chrome {
+  /* The bar takes its place at the top of the reader instead of floating
+     over the page: the chapter head scrolls under nothing, and the content
+     starts below the chrome rather than beneath a transparent wash. */
+  width: 100%;
+  max-width: none;
+  flex: none;
+  z-index: 2;
+  pointer-events: none;
+  transform: translateY(0);
+  visibility: visible;
+  transition: transform .22s cubic-bezier(.22, .61, .36, 1), opacity .18s ease,
+              visibility 0s;
+}
+.reader-chrome > * { pointer-events: auto; }
+.reader-chrome.hidden {
+  transform: translateY(calc(-100% - 4px));
+  opacity: 0;
+  pointer-events: none;
+  /* Faded out and moved off is not gone: an opacity-0 button still takes Tab,
+     so a reader who scrolled the bar away and pressed Tab landed on a control
+     they could not see. `visibility` takes it out of the focus order — held
+     back until the fade has finished, so the bar still animates away. */
+  visibility: hidden;
+  transition: transform .22s cubic-bezier(.22, .61, .36, 1), opacity .18s ease,
+              visibility 0s linear .22s;
+}
+/* Focus mode: the bar steps aside so the page is the only thing on screen.
+   Hovering the top strip, the bar itself, or anything inside it (the type
+   panel, a menu) brings it back; so does opening the contents drawer. */
+:root[data-focus="true"] .reader-chrome {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  transform: translateY(calc(-100% - 4px));
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transition: transform .22s cubic-bezier(.22, .61, .36, 1), opacity .18s ease,
+              visibility 0s linear .22s;
+}
+:root[data-focus="true"] .reader:has(.reader-chrome-hotzone:hover) .reader-chrome,
+:root[data-focus="true"] .reader-chrome:hover,
+:root[data-focus="true"] .reader-chrome:focus-within,
+:root[data-focus="true"] .reader:has(.toc-backdrop) .reader-chrome,
+:root[data-focus="true"] .reader:has(.rp) .reader-chrome,
+:root[data-focus="true"] .reader:has(.tr-pop) .reader-chrome,
+:root[data-focus="true"] .reader:has(.tb-more-menu) .reader-chrome {
+  transform: none;
+  opacity: 1;
+  pointer-events: auto;
+  visibility: visible;
+  transition: transform .22s cubic-bezier(.22, .61, .36, 1), opacity .18s ease,
+              visibility 0s;
+}
+:root[data-focus="true"] .reader-status {
+  opacity: 0;
+  visibility: hidden;
+}
+:root[data-focus="true"] .reader-status:not(.hidden) {
+  opacity: 0.62;
+  visibility: visible;
+}
+.reader-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 18px;
+  height: 28px;
+  flex-shrink: 0;
+  /* A gradient line rather than a bar: strongest at the top edge, fading
+     into the paper — the chrome wears the page's own colour, never a second
+     background. Constant across scrolling. */
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklch, var(--sheet) 86%, #0C121C 14%),
+    var(--sheet)
+  );
+  z-index: 2;
+}
+.reader-toolbar-v2 {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: none;
+  box-sizing: border-box;
+  height: 28px;
+  padding-inline: 16px;
+  padding-left: 24px;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklch, var(--sheet) 88%, #0C121C 12%),
+    var(--sheet)
+  );
+}
+[data-reader-orientation="vertical"] .reader-toolbar-v2 {
+  padding-inline: 16px;
+  padding-left: 24px;
+}
+[data-reader-orientation="vertical"] .reader-overlay .reader-toolbar-v2 {
+  padding-right: 40px;
+}
+:root[data-platform="mac"][data-native-chrome="true"][data-reader-orientation="vertical"] .reader-overlay .reader-toolbar-v2 {
+  padding-left: 100px;
+  padding-right: 40px;
+}
+.tb-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.tb-cluster-start,
+.tb-cluster-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tb-cluster-start { justify-self: start; }
+.tb-cluster-end { justify-self: end; }
+.tb-title-stack {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 0 8px;
+  user-select: none;
+  transition: opacity .18s ease;
+}
+.tb-title-stack.dim { opacity: 0.55; }
+.tb-title-primary {
+  max-width: 100%;
+  font-family: var(--ui);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+.tb-title-secondary {
+  max-width: 100%;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+/* Legacy single-line title (PDF / older chrome). */
+.tb-title {
+  flex: 1;
+  min-width: 0;
+  padding: 0 12px;
+  font-family: var(--ui);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+
+.tb-more { position: relative; }
+.tb-more-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  min-width: 200px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  background: var(--sheet);
+  border: 1px solid var(--hair-strong);
+  border-radius: 10px;
+  box-shadow: var(--shadow-pop);
+  animation: cp-pop .15s cubic-bezier(.22, .61, .36, 1);
+}
+.tb-more-menu button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+.tb-more-menu button:hover { background: var(--hover); color: var(--ink); }
+.tb-more-menu button.on { color: var(--accent-ink); background: var(--accent-soft); }
+.tb-more-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--hair);
+}
+
+/* Bottom breathing room for the chapter-end navigation cards.
+   Paged mode carries those cards inside the last column, so the
+   scroller itself stays flush with the page. */
+.reader-v2 .reader-scroll:not(.paged) { padding-bottom: 96px; }
+.reader-v2 .article-title {
+  font-size: 1.85em;
+  margin: 10px 0 8px;
+}
+/* Chapter opening — just enough air to open a chapter without wasting the
+   page: modest top space and a centred title block. */
+.article-head {
+  margin-bottom: 14px;
+  padding-top: 14px;
+  text-align: center;
+}
+.article-kicker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.article-kicker-chip {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in oklch, var(--accent) 18%, transparent);
+  border-radius: 999px;
+  padding: 3px 9px;
+}
+.article-kicker-meta {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+.article-byline {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.chapter-nav-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 52px;
+  padding-top: 0;
+  border-top: 0;
+}
+.chapter-nav-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+  background: color-mix(in oklch, var(--sheet) 70%, var(--panel));
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color .12s, color .12s, background .12s, transform .12s;
+}
+.chapter-nav-card.next { text-align: right; align-items: flex-end; }
+.chapter-nav-card:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--ink);
+  background: var(--sheet);
+  transform: translateY(-1px);
+}
+/* Pressing a lifted card should press it back down, not leave it hovering
+   mid-air; the transform returns to the resting position and the wash deepens
+   to the shared press fill. */
+.chapter-nav-card:active:not(:disabled) {
+  transform: translateY(0);
+  background: var(--selected);
+}
+.chapter-nav-card:disabled { opacity: 0.4; cursor: default; }
+.chapter-nav-dir {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.chapter-nav-card strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: inherit;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.chapter-nav-empty { color: var(--muted-2); font-size: 13px; }
+.chapter-nav-chevron.prev { transform: rotate(180deg); }
+.tb-btn {
+  width: 26px; height: 26px;
+  background: none; border: 0;
+  color: var(--muted);
+  border-radius: 7px;
+  cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: background .14s var(--ease-out), color .14s var(--ease-out), transform .12s var(--ease-out);
+}
+.tb-btn:hover { background: var(--hover); color: var(--ink); }
+.tb-btn:active:not(:disabled) { transform: scale(0.92); }
+.tb-btn.on { color: var(--accent-ink); background: var(--accent-soft); }
+/* Dim a genuinely unavailable button — but not the busy/`spinning` extract
+   button, which stays fully visible while it works. */
+.tb-btn:disabled { cursor: default; }
+.tb-btn:disabled:not(.spinning) { opacity: 0.35; }
+.tb-btn:disabled:hover { background: none; color: var(--muted); }
+
+.reader-scroll[data-page-edge="left"] {
+  cursor: w-resize;
+  box-shadow: inset 36px 0 28px -24px color-mix(in oklch, var(--ink) 10%, transparent);
+}
+.reader-scroll[data-page-edge="right"] {
+  cursor: e-resize;
+  box-shadow: inset -36px 0 28px -24px color-mix(in oklch, var(--ink) 10%, transparent);
+}
+.reader-scroll {
+  flex: 1;
+  overflow-y: auto;
+  /* Centre the article sheet when it's shorter than the viewport, so a short
+     post sits balanced in the overlay with the ‹ › arrows flanking it — instead
+     of stranded at the top over a sea of empty space. A tall article overflows
+     naturally: the sheet's `margin: auto` collapses to 0 and it top-aligns and
+     scrolls as before (margin-auto centres without clipping the top, unlike
+     justify-content: center). */
+  display: flex;
+  flex-direction: column;
+  padding: 24px 16px;
+  /* Content washes out at the top and bottom edges as it scrolls, so a long
+     page reads as a surface with depth rather than text sliding under a hard
+     window edge. The masks are pinned to the container (absolute, not
+     sticky), so they stay put while the text moves beneath them. */
+}
+.reader-scroll::before,
+.reader-scroll::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 28px;
+  z-index: 3;
+  pointer-events: none;
+}
+.reader-scroll::before {
+  top: 0;
+  background: linear-gradient(to bottom, var(--sheet), transparent);
+  /* The gradient must end in the sheet's own colour at alpha 0, not in
+     `transparent` (rgba(0,0,0,0)): sRGB interpolation through the black
+     channel turns the fade into a grey band (visible as dark divider lines
+     whenever a filter is applied to this same .reader-scroll). Keeping the
+     colour components constant and fading only alpha keeps the mask invisible
+     under any filter. */
+  background: linear-gradient(to bottom, var(--sheet), rgb(from var(--sheet) r g b / 0));
+}
+.reader-scroll::after {
+  bottom: 0;
+  background: linear-gradient(to top, var(--sheet), transparent);
+  background: linear-gradient(to top, var(--sheet), rgb(from var(--sheet) r g b / 0));
+}
+/* Paged mode scrolls sideways; edge fades are meaningless there. */
+.reader-scroll.paged::before,
+.reader-scroll.paged::after { display: none; }
+
+/* ── Ruby annotation (both orientations) ────────────────────────────────
+   In horizontal text the phonetic guide sits above the base character.
+   In vertical-rl the browser defaults to the physical right side, which
+   is the traditional 旁注 position in classical Chinese printing — correct
+   by default, so no override is needed for vertical. */
+.article-body ruby { ruby-align: center; }
+.article-body rt {
+  font-size: 0.5em;
+  color: var(--muted);
+  font-weight: normal;
+  font-style: normal;
+  font-family: inherit; /* keep CJK glyph continuity */
+}
+.article-body rp { display: none; } /* parenthesis fallback — hidden when ruby renders */
+
+/* ══════════════════════════════════════════════════════════════════════════
+   VERTICAL (古籍) READING
+   ──────────────────────────────────────────────────────────────────────────
+   Classical Chinese book layout: characters run top-to-bottom inside each
+   column; columns flow right-to-left across the page. The whole chapter —
+   title, body, end mark — is one vertical-rl stream, starting on the right
+   the way a 线装 book opens. The scroll surface is `direction: rtl` so the
+   first paint lands on that start, not on the left-hand end.
+
+   Every [data-reader-orientation="vertical"] rule lives in this block so the
+   full scope of the layout override is visible in one place, and adding a new
+   element override means coming here rather than hunting through the file.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* ── Scroller axis ──────────────────────────────────────────────────────── */
+[data-reader-orientation="vertical"] .reader-scroll {
+  /* Drop the column-flex used to centre a short horizontal chapter — it
+     fights a right-origin page. Block + height:100% on the article is what
+     makes the text wrap into columns. Fill the reader so that height is
+     definite; `flex: 0 0 auto` (paged) would shrink-wrap and clip. */
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* Pack the chapter from the right so the first paint is the title, not
+     the last column. `direction` here is only the scroll origin; the
+     article sets ltr so the inline axis stays top-to-bottom. */
+  direction: rtl;
+  /* The 96px foot reserved for horizontal chapter cards is empty here —
+     those cards sit at the left of the stream. Keeping it ate a line
+     off every column. */
+  padding-bottom: 24px;
+  /* A sideways bar under a 古籍 page is furniture, not a place. */
+  scrollbar-width: none;
+  /* A trackpad swipe at the end of the chapter must not become "back"
+     in the webview. */
+  overscroll-behavior: contain;
+  /* JS owns the flick (one swipe, one column). Native pan-x plus page()
+     used to walk two columns. */
+  touch-action: none;
+  scroll-padding-inline: 12px;
+  /* Horizontal padding/top would steal height from every column. */
+  padding: 0 0 0 28px;
+  position: relative;
+}
+[data-reader-orientation="vertical"] .reader-scroll::-webkit-scrollbar { display: none; }
+[data-reader-orientation="vertical"] .reader-scroll.paged {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-width: 100%;
+  padding: 0 0 0 28px;
+}
+/* Scrolled vertical: pin columns to the viewport height so the CSS column
+   layout stacks right-to-left and gives the x-scroller its content to scroll.
+   Without `height: 100%` the column runs the full text length and the y-clip
+   above leaves only the head visible. Paged mode already handles this via the
+   scroller width; the `not(.paged)` guard keeps the two modes independent. */
+[data-reader-orientation="vertical"] .reader-scroll:not(.paged) .article-body {
+  height: 100%;
+  column-fill: auto;
+}
+
+/* ── Edge-fade direction ────────────────────────────────────────────────── */
+/* In vertical mode the text enters from the right and exits to the left, so
+   the reading-start fade sits at the right edge and the reading-end fade at
+   the left. Override the horizontal top/bottom bands with full-height strips. */
+[data-reader-orientation="vertical"] .reader-scroll::before {
+  top: 0; bottom: 0;
+  height: auto; width: 36px;
+  left: auto; right: 0;
+  background: linear-gradient(to left, var(--sheet), transparent);
+  background: linear-gradient(to left, var(--sheet), rgb(from var(--sheet) r g b / 0));
+}
+[data-reader-orientation="vertical"] .reader-scroll::after {
+  top: 0; bottom: 0;
+  height: auto; width: 20px;
+  left: 0; right: auto;
+  background: linear-gradient(to right, var(--sheet), transparent);
+  background: linear-gradient(to right, var(--sheet), rgb(from var(--sheet) r g b / 0));
+}
+/* Horizontal paged mode hides the fades (they sat on the wrong axis).
+   A vertical page still needs them — they are the left and right edges
+   now — so put display back. Same specificity as the hide; later wins. */
+[data-reader-orientation="vertical"] .reader-scroll.paged::before,
+[data-reader-orientation="vertical"] .reader-scroll.paged::after {
+  display: block;
+}
+
+/* Vertical-rl already wraps into columns once the height is pinned.
+   CSS `column-count` on top of that is a second fragmentation pass —
+   WebKit walks the whole chapter on every frame, which is what made
+   古籍 reading crawl. Native wrap is the same page, without the tax. */
+[data-reader-orientation="vertical"] .reader-scroll .article-body,
+[data-reader-orientation="vertical"] .reader-scroll.paged .article-body {
+  column-count: auto;
+  column-width: auto;
+  column-gap: 0;
+  column-rule: none;
+}
+
+/* ── Text direction ────────────────────────────────────────────────────── */
+[data-reader-orientation="vertical"] .article-body {
+  writing-mode: vertical-rl;
+  /* `mixed` rotates fullwidth punctuation to its vertical forms (，「」（） all
+     turn 90°) while digits and short Latin runs stand as horizontal groups —
+     a year reads 一九〇〇 as one cell, not one digit per line. The groups are
+     made in JS (tateChuYoko wraps 2–4 digit runs in .tcy) because the CSS
+     `digits` keyword is supported by no engine yet; the declaration below
+     stays as the progressive fallback for one that learns it. Disable the
+     horizontal micro-typography features that cost layout time but mean
+     nothing in a column: CJK–Latin spacing, pretty wrapping, hanging
+     punctuation. */
+  text-orientation: mixed;
+  text-combine-upright: digits 2;
+  text-autospace: initial;
+  text-wrap: initial;
+  hanging-punctuation: initial;
+  /* Justify every column to the same height. `inter-character` distributes
+     any remainder evenly between CJK glyphs rather than at word boundaries
+     (which classical Chinese does not use) — matching the even columns of
+     woodblock and movable-type 古籍 editions. */
+  text-align: justify;
+  text-justify: inter-character;
+  /* Vertical OpenType kerning: tightens the space around fullwidth punctuation
+     in fonts that carry the `vkrn` feature table. Silent no-op otherwise. */
+  font-feature-settings: "vkrn" 1, "vpal" 1, "vert" 1;
+  font-variant-east-asian: proportional-width;
+  font-kerning: normal;
+  orphans: 2;
+  widows: 2;
+}
+/* 纵中横: a JS-wrapped digit run stands as one horizontal cell in the
+   column. Engines without `text-combine-upright` keep the digits upright,
+   one per line — the span is harmless either way. */
+[data-reader-orientation="vertical"] .article-body .tcy {
+  text-combine-upright: all;
+}
+/* Images and tables take the whole page in vertical paged reading — the
+   woodblock plate, not a sliver. Native wrap has no columns to span, so
+   this is a size constraint, not column-span. */
+[data-reader-orientation="vertical"] .reader-scroll.paged .article-body :is(img:not(.img-ornament):not(.img-missing), figure, table) {
+  max-inline-size: calc(100% - 1.5em);
+  max-block-size: min(36em, calc(100% - 1.5em));
+  margin-inline: auto;
+  object-fit: contain;
+}
+/* Compress the intrinsic half-width padding that fullwidth punctuation glyphs
+   carry — the typographic equivalent of manually kerning 。，、 away from the
+   column edge. Chrome 123+, Safari 18+; older engines skip the whole block. */
+@supports (text-spacing-trim: trim-both) {
+  [data-reader-orientation="vertical"] .article-body {
+    text-spacing-trim: trim-both;
+  }
+}
+
+/* ── Inline column separator (optional, toggled via data-reader-col-sep) ──
+   A hairline between columns, like the ruled columns of a woodblock edition.
+   Off by default; toggled independently of column count. */
+[data-reader-orientation="vertical"][data-reader-col-sep="true"] .article-body {
+  /* Native wrap has no column-rule. A 1px stripe every line-box is the
+     same hairline a woodblock edition puts between columns, and costs
+     a paint, not a layout. */
+  background-image: repeating-linear-gradient(
+    to left,
+    color-mix(in oklch, var(--muted-2) 22%, transparent) 0 1px,
+    transparent 1px var(--reader-leading, 28px)
+  );
+}
+[data-theme="dark"][data-reader-orientation="vertical"][data-reader-col-sep="true"] .article-body,
+[data-reader-paper="black"][data-reader-orientation="vertical"][data-reader-col-sep="true"] .article-body,
+[data-reader-paper="gray"][data-reader-orientation="vertical"][data-reader-col-sep="true"] .article-body {
+  background-image: repeating-linear-gradient(
+    to left,
+    color-mix(in oklch, var(--muted-2) 12%, transparent) 0 1px,
+    transparent 1px var(--reader-leading, 28px)
+  );
+}
+[data-reader-paper="sepia"][data-reader-orientation="vertical"][data-reader-col-sep="true"] .article-body {
+  background-image: repeating-linear-gradient(
+    to left,
+    color-mix(in oklch, var(--muted-2) 28%, transparent) 0 1px,
+    transparent 1px var(--reader-leading, 28px)
+  );
+}
+
+/* ── The whole chapter is one vertical-rl stream ────────────────────────── */
+/* Title, body, end mark, then the nav: one 題簽-and-text page, starting on
+   the right. The article's inline size is the scroller's height so the text
+   wraps into columns on its own; the block size grows leftward. */
+[data-reader-orientation="vertical"] .article {
+  writing-mode: vertical-rl;
+  direction: ltr;
+  height: 100%;
+  max-height: 100%;
+  width: max-content;
+  max-width: none;
+  margin: 0;
+  overflow: visible;
+  /* 版心: padY is the column's head and foot; padX is the stream's
+     start (right) and end (left). Logical so a 古籍 page does not
+     inherit the horizontal sheet's physical padding the wrong way. */
+  padding-inline: var(--reader-pad-y, 40px) calc(var(--reader-pad-y, 40px) * 1.25);
+  padding-block: 1.1em var(--reader-pad-x, 52px);
+}
+/* Paged: the article is one page wide so each column-set equals the
+   viewport. `max-content` made the column width indefinite — the engine
+   then sized a column to the whole chapter and the page clipped it. */
+[data-reader-orientation="vertical"] .reader-scroll.paged .article {
+  width: 100%;
+  overflow: visible;
+  /* 版心: 单行宽度 is the text column inside a full-window page, so the
+     left/right turn zones stay on the window. */
+  padding-block: max(1.1em, calc((100% - var(--reader-width, 680px)) / 2))
+    max(var(--reader-pad-x, 52px), calc((100% - var(--reader-width, 680px)) / 2));
+}
+[data-reader-orientation="vertical"] .reader-scroll.paged .article-body {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* ── Chapter header ─────────────────────────────────────────────────────── */
+/* One column on the right: kicker, title, byline stacked top-to-bottom
+   (the inline axis), like the 題簽 of a line-bound book. `flex-direction:
+   row` follows the inline axis in vertical-rl. */
+[data-reader-orientation="vertical"] .article-head {
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+  gap: 0.9em;
+  padding: 1.6em 1.1em 1.6em 0.7em;
+  margin: 0;
+  border-bottom: 0;
+  border-inline-end: 1px solid color-mix(in oklch, var(--hair) 60%, transparent);
+  text-align: start;
+  max-block-size: 8em;
+  /* A float + columns + vertical-rl trio made WebKit relayout the
+     chapter on every frame. In-flow is one more column on the right. */
+}
+[data-reader-orientation="vertical"] .article-kicker {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.55em;
+  margin: 0;
+}
+[data-reader-orientation="vertical"] .article-title {
+  /* Wider letter spacing reads as more formal — the register of a 古籍 title
+     rather than a magazine header. `text-wrap: initial` disables balance so
+     a short title does not get centred on an artificially split pair of lines. */
+  letter-spacing: 0.18em;
+  overflow-wrap: anywhere;
+  margin: 0;
+  font-size: 1.7em;
+}
+[data-reader-orientation="vertical"] .article-kicker-chip {
+  /* A 題簽 is an inscription, not a pill. Drop the modern chip. */
+  text-transform: none;
+  letter-spacing: 0.14em;
+  background: none;
+  border: 0;
+  padding: 0;
+  border-radius: 0;
+  color: var(--muted);
+  font-weight: 500;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+}
+[data-reader-orientation="vertical"] .article-byline {
+  font-size: 12.5px;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+  margin: 0;
+}
+/* The paragraph lead indents down the first line of a column the same way it
+   indents across a row — text-indent runs along the inline axis, which in
+   vertical-rl is the column's first line — and takes the same setting (0/2/4
+   字), whatever typeset preset is on. More specific than the "book" preset's
+   rule below, so a 古籍 column indents even under "modern". */
+:root[data-reader-orientation="vertical"] .article-body p:not(blockquote p, li p, td p) {
+  text-indent: var(--reader-indent, 0);
+}
+
+/* ── Drop cap: disabled ─────────────────────────────────────────────────── */
+/* A floating first letter makes no sense in a vertical column — it would
+   anchor to a physical corner that does not correspond to reading start.
+   (Lives with the drop-cap rules below: it has to out-rank the "double" /
+   "triple" size rules, and same-specificity rules win by order.) */
+
+/* ── Headings ───────────────────────────────────────────────────────────── */
+/* h2 has a 4px marker at the block-start edge; in vertical-rl that edge is
+   physical-right (the column-start side). Re-point the tick to sit at the
+   reading-start of each line rather than anchored to the element's bottom. */
+[data-reader-orientation="vertical"] .article-body h2::before {
+  inset: auto;
+  inset-block-start: -0.55em;
+  inset-inline-start: 0.15em;
+  width: 3px;
+  height: 0.9em;
+  border-radius: 2px;
+}
+
+/* ── Line-number gutter ─────────────────────────────────────────────────── */
+/* Counts columns right-to-left (reading order), one number per column,
+   anchored to the top of the column rather than pinned to the left edge. */
+[data-reader-orientation="vertical"] .reader-line-nums {
+  left: 0;
+  width: 0;
+  text-align: center;
+  pointer-events: none;
+  user-select: none;
+}
+[data-reader-orientation="vertical"] .reader-line-nums span {
+  right: auto;
+  left: 0;
+  transform: translateY(-15px);
+  writing-mode: horizontal-tb;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  opacity: 0.42;
+}
+
+/* ── Inline elements ────────────────────────────────────────────────────── */
+/* em: text-emphasis dots. "over right" maps to the physical right in
+   vertical-rl, which is the traditional 旁注 position. Explicit insurance
+   against engines that might default to "under". */
+[data-reader-orientation="vertical"] .article-body em {
+  text-emphasis-position: over right;
+}
+/* Bilingual divider: swap the physical-left border for a block-start border
+   so the divider appears at the reading-start side of the translation column
+   (the right edge, where it meets the original text). */
+[data-reader-orientation="vertical"] .bi-tr {
+  border-left: 0;
+  padding-left: 0;
+  margin-top: 0;
+  border-block-start: 2px solid var(--accent);
+  padding-block-start: 14px;
+  margin-block-start: 0.45em;
+}
+
+/* ── Block elements ─────────────────────────────────────────────────────── */
+/* Blockquote: the physical-left accent border becomes a block-start border at
+   the column's reading-start side (the right edge in vertical-rl). Rounded
+   corners flip to match: closed at reading-start, open toward reading-end. */
+[data-reader-orientation="vertical"] .article-body blockquote {
+  border-left: 0;
+  border-block-start: 3px solid var(--accent);
+  border-radius: 0 0 8px 8px;
+  padding-block: 0.9em 1.1em;
+  padding-inline: 0.8em;
+  margin-block: 0.9em;
+  margin-inline: 1.1em 0.8em;
+}
+/* hr / section ornament: swap width and height so it runs vertically (in the
+   column direction) rather than across the column. */
+[data-reader-orientation="vertical"] .article-body hr {
+  width: 2px;
+  height: 6em;
+  margin: auto 2.2em;
+}
+
+/* ── Chapter-end mark ───────────────────────────────────────────────────── */
+/* The mark lives outside .article-body so it is not itself vertical-rl, but
+   it follows the column body in block flow. Flip the flex axis so the
+   rule–diamond–rule ornament runs top-to-bottom (along the column) rather than
+   left-to-right. Margins swap axes: block space on the inline sides. */
+[data-reader-orientation="vertical"] .chapter-end-mark {
+  writing-mode: horizontal-tb;
+  flex-direction: column;
+  width: max-content;
+  height: max-content;
+  flex: 0 0 auto;
+  margin: 0 3.2em 0 1.6em;
+}
+[data-reader-orientation="vertical"] .chapter-end-mark::before,
+[data-reader-orientation="vertical"] .chapter-end-mark::after {
+  width: 1px;
+  height: 44px;
+}
+
+/* ── Chapter navigation ─────────────────────────────────────────────────── */
+/* In vertical-rl flow the chapter nav cards follow the column body. Stack
+   them vertically (one above the other) so they read naturally after the
+   column rather than sitting side-by-side in a horizontal grid. */
+/* UI that happens to live in the article (summary, translation switch,
+   progress) stays horizontal — they are chrome, not prose. */
+[data-reader-orientation="vertical"] .chapter-summary,
+[data-reader-orientation="vertical"] .tr-toggle,
+[data-reader-orientation="vertical"] .tr-bar,
+[data-reader-orientation="vertical"] .link-back {
+  writing-mode: horizontal-tb;
+  direction: ltr;
+}
+[data-reader-orientation="vertical"] .chapter-summary,
+[data-reader-orientation="vertical"] .tr-toggle,
+[data-reader-orientation="vertical"] .tr-bar {
+  width: min(320px, 70vw);
+  max-width: 320px;
+  flex: 0 0 auto;
+  align-self: start;
+}
+[data-reader-orientation="vertical"] .chapter-summary {
+  max-height: calc(100% - 2em);
+  overflow: auto;
+}
+[data-reader-orientation="vertical"] .link-back {
+  width: max-content;
+  margin: 0 1.4em 0 0;
+}
+[data-reader-orientation="vertical"] .tr-bar { height: 2px; }
+
+[data-reader-orientation="vertical"] .chapter-nav.chapter-nav-cards {
+  /* Cards stay horizontal so they remain a pair of tappable labels, not
+     two more columns of vertical type at the end of the chapter. Later
+     `.chapter-nav { display: flex }` would keep them in a row. */
+  display: grid;
+  writing-mode: horizontal-tb;
+  direction: ltr;
+  grid-template-columns: 1fr;
+  margin-block: 1.4em 0;
+  margin-inline: 0;
+  padding-top: 0;
+  border-top: 0;
+  width: max-content;
+  max-width: 260px;
+}
+[data-reader-orientation="vertical"] .chapter-nav-card.next {
+  text-align: left;
+  align-items: flex-start;
+}
+/* In vertical-rl the "prev" chevron points left (reading-end direction) and
+   "next" points right (reading-start direction) — the physical directions are
+   reversed relative to a horizontal chapter. Flip the transforms accordingly. */
+[data-reader-orientation="vertical"] .chapter-nav-chevron.prev {
+  transform: rotate(0deg);   /* → reading-end */
+}
+[data-reader-orientation="vertical"] .chapter-nav-chevron.next {
+  transform: rotate(180deg); /* ← reading-start */
+}
+
+/* ── Code, tables, images: they are pictures of a page, not a column ──── */
+[data-reader-orientation="vertical"] .article-body pre,
+[data-reader-orientation="vertical"] .article-body table {
+  writing-mode: horizontal-tb;
+  direction: ltr;
+  max-inline-size: min(36em, 100%);
+  margin-block: 0.9em;
+}
+[data-reader-orientation="vertical"] .article-body img {
+  width: auto;
+  height: auto;
+  max-inline-size: 86%;
+  max-block-size: min(36em, 78%);
+  object-fit: contain;
+  margin-block: 0.9em;
+  margin-inline: auto;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+}
+[data-reader-orientation="vertical"] .article-body img.img-ornament {
+  display: inline;
+  max-inline-size: 1.15em;
+  max-block-size: 1.15em;
+  margin-block: 0;
+  margin-inline: 0.08em;
+  cursor: default;
+  vertical-align: middle;
+}
+[data-reader-orientation="vertical"] .article-body img.img-missing {
+  min-inline-size: 6em;
+  min-block-size: 4.5em;
+  outline: 1px dashed var(--hair);
+  outline-offset: -1px;
+  background: color-mix(in oklch, var(--muted-2) 16%, transparent);
+  cursor: default;
+}
+[data-reader-orientation="vertical"] .article-body figure img {
+  margin-block: 0.9em;
+  margin-inline: auto;
+  max-width: min(36em, 78%);
+  max-height: 86%;
+}
+[data-reader-orientation="vertical"] .article-body ul,
+[data-reader-orientation="vertical"] .article-body ol {
+  padding-inline-start: 0.2em;
+  padding-block-start: 1.2em;
+  margin-block: 0.4em;
+  list-style-position: inside;
+}
+[data-reader-orientation="vertical"] .article-body li {
+  padding-inline-end: 0.35em;
+}
+
+/* A click near the edge that will turn the page: a quiet wash, so the
+   hand knows the zone before it presses. */
+[data-reader-orientation="vertical"] .reader-scroll[data-page-edge="left"] {
+  box-shadow: inset 32px 0 28px -22px color-mix(in oklch, var(--accent) 20%, transparent);
+  cursor: w-resize;
+}
+[data-reader-orientation="vertical"] .reader-scroll[data-page-edge="right"] {
+  box-shadow: inset -32px 0 28px -22px color-mix(in oklch, var(--accent) 20%, transparent);
+  cursor: e-resize;
+}
+
+/* Progress fills from the reading start — the right. */
+[data-reader-orientation="vertical"] .reader-progress-fill,
+[data-reader-orientation="vertical"] .tr-bar-fill {
+  transform-origin: right center;
+}
+
+/* The foot line becomes a quiet 书耳 on the left (reading end). */
+[data-reader-orientation="vertical"] .reader-status {
+  writing-mode: vertical-rl;
+  left: 8px;
+  right: auto;
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+  letter-spacing: 0.14em;
+  gap: 0;
+  user-select: none;
+  pointer-events: none;
+  max-block-size: calc(100% - 88px);
+  overflow: hidden;
+  opacity: 0.62;
+  padding: 10px 0;
+  z-index: 4;
+}
+[data-reader-orientation="vertical"] .reader-status span + span::before {
+  content: "·";
+  margin: 8px 0;
+  display: inline;
+}
+
+/* Links and notes sit as 傍線 on the column's reading-start side. */
+[data-reader-orientation="vertical"] .article-body a {
+  text-decoration: none;
+  border-block-start: 1.5px solid color-mix(in oklch, var(--accent) 42%, transparent);
+}
+[data-reader-orientation="vertical"] .article-body a:hover {
+  border-block-start-color: var(--accent);
+  border-block-start-width: 2px;
+}
+[data-reader-orientation="vertical"] .article-body mark[data-hl] {
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+[data-reader-orientation="vertical"] .article-body mark[data-hl][data-note] {
+  border-bottom: 0;
+  border-right: 0;
+  border-block-start: 1.5px dotted var(--ink-2);
+}
+
+/* Headings drop the Latin small-caps register — a 古籍 heading is the
+   book's own face, letter-spaced, not an instrument-panel label. */
+[data-reader-orientation="vertical"] .article-body h1,
+[data-reader-orientation="vertical"] .article-body h2,
+[data-reader-orientation="vertical"] .article-body h3,
+[data-reader-orientation="vertical"] .article-body h4,
+[data-reader-orientation="vertical"] .article-body h5,
+[data-reader-orientation="vertical"] .article-body h6 {
+  text-transform: none;
+  letter-spacing: 0.1em;
+  text-wrap: initial;
+  font-family: inherit;
+}
+[data-reader-orientation="vertical"] .article-kicker-meta {
+  font-family: inherit;
+  letter-spacing: 0.1em;
+}
+
+/* Pictures of a page, not a column. */
+[data-reader-orientation="vertical"] .article-body figure,
+[data-reader-orientation="vertical"] .article-body figcaption,
+[data-reader-orientation="vertical"] .article-body audio,
+[data-reader-orientation="vertical"] .article-body video {
+  writing-mode: horizontal-tb;
+  direction: ltr;
+}
+[data-reader-orientation="vertical"] .article-body figcaption {
+  text-align: center;
+  margin-top: 6px;
+}
+[data-reader-orientation="vertical"] .article-body code {
+  padding: 0.12em 0.04em;
+}
+[data-reader-orientation="vertical"] .article-body rt {
+  font-size: 0.45em;
+}
+
+/* ── Remaining prose elements: pictures of a page, or a column ─────────── */
+/* Anything that is a Western instrument (math, a form, a media box) stays
+   horizontal-tb so it is still that instrument. Anything that is prose
+   (a definition list, a citation, an address) stays in the column. */
+[data-reader-orientation="vertical"] .article-body :is(iframe, math, svg, canvas, object, embed, video, audio) {
+  writing-mode: horizontal-tb;
+  direction: ltr;
+  width: auto;
+  max-width: min(36em, 100%);
+  max-inline-size: min(36em, 100%);
+  max-block-size: 16em;
+  margin-block: 0.9em;
+  margin-inline: auto;
+}
+[data-reader-orientation="vertical"] .article-body :is(pre, table, figure) {
+  -webkit-user-drag: none;
+}
+[data-reader-orientation="vertical"] .article-body img {
+  -webkit-user-drag: none;
+  user-select: none;
+}
+[data-reader-orientation="vertical"] .article-body :is(sub, sup) {
+  text-combine-upright: all;
+  font-size: 0.68em;
+  line-height: 1;
+}
+[data-reader-orientation="vertical"] .article-body dl {
+  margin-block: 0.55em;
+}
+[data-reader-orientation="vertical"] .article-body dt {
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+[data-reader-orientation="vertical"] .article-body dd {
+  margin-inline-start: 1em;
+  margin-block: 0.2em 0.55em;
+}
+[data-reader-orientation="vertical"] .article-body :is(kbd, samp, var) {
+  writing-mode: horizontal-tb;
+  direction: ltr;
+  font-size: 0.88em;
+  padding: 0.08em 0.18em;
+}
+[data-reader-orientation="vertical"] .article-body details,
+[data-reader-orientation="vertical"] .article-body summary {
+  writing-mode: horizontal-tb;
+  direction: ltr;
+}
+[data-reader-orientation="vertical"] .article-body :is(q, cite, dfn, abbr) {
+  font-style: normal;
+  letter-spacing: 0.04em;
+}
+[data-reader-orientation="vertical"] .article-body :is(ins, u) {
+  text-decoration: none;
+  border-block-start: 1px solid color-mix(in oklch, var(--accent) 50%, transparent);
+}
+[data-reader-orientation="vertical"] .article-body :is(del, s) {
+  text-decoration: none;
+  opacity: 0.62;
+  border-block-start: 1px dashed var(--muted);
+}
+[data-reader-orientation="vertical"] .article-body :is(address, time, data) {
+  font-style: normal;
+  letter-spacing: 0.06em;
+}
+[data-reader-orientation="vertical"] .article-body small {
+  font-size: 0.82em;
+  letter-spacing: 0.04em;
+}
+[data-reader-orientation="vertical"] .article-body mark:not([data-hl]) {
+  background: color-mix(in oklch, var(--accent) 16%, transparent);
+  color: inherit;
+}
+[data-reader-orientation="vertical"] .article-body caption {
+  writing-mode: horizontal-tb;
+  direction: ltr;
+  caption-side: bottom;
+  text-align: center;
+  padding: 0.35em 0.2em;
+}
+[data-reader-orientation="vertical"] .article-body blockquote footer,
+[data-reader-orientation="vertical"] .article-body blockquote cite {
+  display: block;
+  margin-block-start: 0.45em;
+  font-size: 0.88em;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+[data-reader-orientation="vertical"] .article-body :is(ol, ul) :is(ol, ul) {
+  margin-block: 0.15em 0.25em;
+  padding-block-start: 0.85em;
+  padding-inline-start: 0.15em;
+}
+[data-reader-orientation="vertical"] .article-body > :first-child {
+  margin-block-start: 0;
+  margin-inline-start: 0;
+}
+[data-reader-orientation="vertical"] .article-body > :last-child {
+  margin-block-end: 0;
+  margin-inline-end: 0;
+}
+[data-reader-orientation="vertical"] .article-body :not(pre) > code {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  border-block-start: 1px solid var(--hair);
+}
+[data-reader-orientation="vertical"] .reader-scroll > .article.reader-content:has(.sk-line) {
+  writing-mode: horizontal-tb;
+  width: min(36em, 80%);
+  margin-inline: auto;
+}
+[data-reader-orientation="vertical"] .article-body a:focus-visible,
+[data-reader-orientation="vertical"] .article-body img:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+[data-reader-orientation="vertical"] .article-body :is(strong, b) {
+  letter-spacing: 0.06em;
+  font-weight: 650;
+}
+[data-reader-orientation="vertical"] .article-body mark[data-hl].hl-flash {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+[data-reader-orientation="vertical"] .article ::selection {
+  background: color-mix(in oklch, var(--ink) 18%, transparent);
+  color: inherit;
+}
+[data-reader-orientation="vertical"] ::highlight(hiread-spoken) {
+  background-color: color-mix(in oklch, var(--ink) 14%, transparent);
+  color: inherit;
+}
+[data-reader-paper="black"][data-reader-orientation="vertical"] ::highlight(hiread-spoken),
+[data-reader-paper="gray"][data-reader-orientation="vertical"] ::highlight(hiread-spoken) {
+  background-color: color-mix(in oklch, var(--ink) 28%, transparent);
+}
+[data-reader-orientation="vertical"][data-reader-paper="black"] .article-body img:not(.img-ornament):not(.img-missing),
+[data-reader-orientation="vertical"][data-reader-paper="gray"] .article-body img:not(.img-ornament):not(.img-missing) {
+  filter: brightness(0.88);
+  transition: filter 0.15s;
+}
+[data-reader-orientation="vertical"][data-reader-paper="black"] .article-body img:not(.img-ornament):not(.img-missing):hover,
+[data-reader-orientation="vertical"][data-reader-paper="gray"] .article-body img:not(.img-ornament):not(.img-missing):hover {
+  filter: none;
+}
+[data-reader-paper="black"][data-reader-orientation="vertical"] .article ::selection,
+[data-reader-paper="gray"][data-reader-orientation="vertical"] .article ::selection {
+  background: color-mix(in oklch, var(--ink) 28%, transparent);
+  color: inherit;
+}
+[data-reader-orientation="vertical"][data-reader-paper="sepia"] .article-body img:not(.img-ornament):not(.img-missing) {
+  filter: sepia(0.12) brightness(0.96);
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   END VERTICAL (古籍) READING
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.article {
+  max-width: 680px;
+  /* Always fill up to the reading width (don't shrink-wrap a short post), and
+     let the auto margins centre the sheet both ways. */
+  width: 100%;
+  position: relative; /* anchor for the line-number gutter */
+  /* The page is the reading surface itself now — the paper runs edge to edge
+     behind it, so the column carries no sheet of its own: no ground under it,
+     no border, no shadow. */
+  margin: auto;
+  /* The sheet's own margins are a reading setting: how far the text sits from
+     its edges. The foot keeps half again, so a chapter does not end flush
+     against the bottom rule. */
+  padding: var(--reader-pad-y, 40px) var(--reader-pad-x, 52px)
+    calc(var(--reader-pad-y, 40px) * 1.5);
+}
+.article-title {
+  line-height: 1.18;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+  margin: 16px 0 14px;
+  font-size: 1.85em;
+  font-family: var(--reader-font);
+  overflow-wrap: break-word;
+  text-wrap: balance; /* even out multi-line titles — no stranded 孤字 last line */
+  text-autospace: normal;
+}
+
+
+
+
+/* Inline original / translation toggle, shown above the body once a
+   translation exists or is streaming in. */
+/* Optional in-article view switch (settings → Reading). Three-segment control
+   (Original / Bilingual / Translation) plus a streaming progress count. */
+.tr-toggle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 1.1em;
+}
+.tr-toggle button {
+  border: 1px solid var(--hair-strong);
+  background: var(--panel);
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 3px 12px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.tr-toggle button:first-of-type { border-radius: 7px 0 0 7px; }
+.tr-toggle button:not(:first-of-type) { border-left: 0; }
+.tr-toggle button:last-of-type { border-radius: 0 7px 7px 0; }
+.tr-toggle button:hover { color: var(--ink-2); }
+.tr-toggle button.on {
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: var(--shadow-raise);
+}
+
+
+/* ── translate split button + options popover (reader toolbar) ───────────── */
+.tb-trans { position: relative; display: inline-flex; align-items: stretch; }
+.tb-trans .tr-pop { left: auto; right: 0; }
+.tb-trans-main { border-radius: 8px 0 0 8px; }
+.tb-trans-caret {
+  width: 20px;
+  min-width: 20px;
+  border-radius: 0 8px 8px 0;
+  position: relative;
+}
+.tb-trans-caret::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 1px;
+  background: var(--hair);
+}
+.tb-trans-caret.on::before { background: color-mix(in oklch, var(--accent) 22%, transparent); }
+.tb-trans-caret svg { transition: transform 0.16s ease; }
+.tb-trans-caret.open svg { transform: rotate(180deg); }
+.tb-trans-caret.open:not(.on) { background: var(--hover); color: var(--ink); }
+.tr-pop-backdrop { position: fixed; inset: 0; z-index: 60; }
+.tr-pop {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 61;
+  width: 288px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px;
+  background: color-mix(in oklch, var(--sheet) 92%, transparent);
+  backdrop-filter: blur(16px) saturate(1.15);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+  border: 1px solid var(--hair-strong);
+  border-radius: 16px;
+  box-shadow: var(--shadow-pop);
+  animation: cp-pop 0.15s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+
+.tr-pop-modes, .tr-pop-seg {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  padding: 3px;
+  background: var(--hover);
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+}
+.tr-pop-modes button, .tr-pop-seg button {
+  border: 0;
+  background: none;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--muted);
+  padding: 7px 4px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.tr-pop-modes button:hover, .tr-pop-seg button:hover { color: var(--ink-2); }
+.tr-pop-modes button.on,
+.tr-pop-seg button.on {
+  background: var(--panel-2);
+  color: var(--accent-ink);
+  box-shadow: var(--shadow-raise);
+}
+.tr-pop-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+  font-family: var(--mono);
+}
+.tr-pop-row .s-select {
+  width: 100%;
+  max-width: none;
+  text-transform: none;
+  letter-spacing: 0;
+  font-family: var(--ui);
+  font-weight: 450;
+  font-size: 12.5px;
+}
+.tr-pop-note {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--panel);
+  border: 1px solid var(--hair);
+  line-height: 1.4;
+}
+.tr-pop-note.busy {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.tr-pop-progress {
+  height: 3px;
+  border-radius: 999px;
+  background: var(--hair-strong);
+  overflow: hidden;
+}
+.tr-pop-progress > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+.tr-pop-warn {
+  color: var(--warn);
+  border-color: color-mix(in oklch, var(--warn) 30%, var(--hair));
+  background: color-mix(in oklch, var(--warn) 8%, var(--panel));
+}
+
+
+/* Translation progress bar under the toolbar — determinate by batch count, or
+   an indeterminate slide before the first batch lands. */
+.tr-bar {
+  height: 2px;
+  flex-shrink: 0;
+  background: var(--hair);
+  overflow: hidden;
+}
+.tr-bar-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: var(--accent);
+  transition: transform 0.35s ease;
+}
+.tr-bar.indeterminate .tr-bar-fill {
+  width: 38%;
+  transform: none;
+  animation: tr-bar-slide 1.1s ease-in-out infinite;
+}
+@keyframes tr-bar-slide {
+  0% { margin-left: -38%; }
+  100% { margin-left: 100%; }
+}
+
+/* ── bilingual interleaved view (②): original recedes, translation leads ────── */
+.bi-pair {
+  /* Block margin: the pair's air follows the reading direction, so a
+     vertical (古籍) column gets it between columns, not under them. */
+  margin-block: 0 1.3em;
+}
+/* Muted but still comfortably readable — bilingual is for comparing, not just
+   skimming the translation. Hovering a pair lifts its original to full strength
+   so you can read the source clearly, then it recedes again. */
+.bi-src { opacity: 0.66; transition: opacity 0.15s ease; }
+.bi-pair:hover .bi-src { opacity: 1; }
+.bi-tr {
+  border-left: 2px solid var(--accent);
+  padding-left: 14px;
+  margin-top: 0.45em;
+}
+.bi-pair > .bi-src > :last-child,
+.bi-pair > .bi-tr > :last-child { margin-bottom: 0; }
+
+/* "Translated via …" cue in the article meta — accent-tinted so a translated
+   (or auto-translated) body is never mistaken for the original. */
+
+/* Back-to-top button — floats at the reader's bottom-right on long articles. */ /* arrow-down → up */
+.article-body {
+  font-family: var(--reader-font);
+  /* The body shrinks by --reader-font-adjust so sans / Hyperlegible match the
+     serif's optical size at the same slider value (see READER_FONTS). */
+  font-size: calc(var(--reader-size, 17px) + var(--reader-font-adjust, 0px));
+  line-height: var(--reader-leading, 28px);
+  color: var(--ink);
+  letter-spacing: var(--reader-tracking, 0px);
+  text-align: start;
+  /* No synthetic bold/italic for CJK: the browser skews or fattens glyphs
+     that have no real variant, which is how Chinese text ends up looking
+     smeared. Real weights stand; missing ones fall back instead of faking. */
+  font-synthesis: none;
+  /* Break long unbreakable strings (e.g. a bare URL in the text) instead of
+     letting them overflow the reading column. */
+  overflow-wrap: break-word;
+  /* CJK micro-typography (same trio as the highlight cards; each degrades to a
+     no-op where unsupported): quarter-em 汉字↔Latin gap, fullwidth punctuation
+     allowed to hang past the right edge so the margin stays optically flush. */
+  text-autospace: normal;
+  hanging-punctuation: allow-end;
+}
+.article { max-width: var(--reader-width, 680px); }
+/* Multi-column reading needs width: two columns in 680px leave ~310px each,
+   three are unreadable. The columns themselves widen the sheet up to a sane
+   ceiling (respecting a reader who already chose a wider column), and only in
+   scroll mode — paged mode sizes its columns by page height instead. A
+   vertical (古籍) sheet is exempt: its columns are sized by the page, and a
+   horizontal reading width has nothing to say about them. */
+:root[data-reader-columns="2"]:not([data-reader-orientation="vertical"]) .reader-scroll:not(.paged) .article {
+  max-width: max(var(--reader-width, 680px), 920px);
+}
+:root[data-reader-columns="3"]:not([data-reader-orientation="vertical"]) .reader-scroll:not(.paged) .article {
+  max-width: max(var(--reader-width, 680px), 1240px);
+}
+/* Shorter lines read tighter: nudge the leading up a touch per column so a
+   multi-column page keeps the air of a single column. Horizontal only — a
+   column's line-height is its row spacing, which column count does not
+   change. */
+:root[data-reader-columns="2"]:not([data-reader-orientation="vertical"]) .reader-scroll .article-body {
+  line-height: calc(var(--reader-leading, 28px) + 1px);
+}
+:root[data-reader-columns="3"]:not([data-reader-orientation="vertical"]) .reader-scroll .article-body {
+  line-height: calc(var(--reader-leading, 28px) + 2px);
+}
+.article-body p {
+  /* Block margins, not physical ones: in a vertical (古籍) column the block
+     runs across, so the paragraph gap must follow the block axis. Same value
+     in horizontal — margin-block is margin-top/bottom there, so this is a
+     no-op for the row-reading the rule was written for. */
+  margin-block: 0 var(--reader-para-gap, 18px);
+  text-wrap: pretty; /* avoid single-character orphan lines (孤字成行) */
+}
+
+/* Emphasis in the book's register: CJK prose emphasises with dots above the
+   characters (着重号), and italics are a Latin habit the mixed page doesn't
+   need — so <em> becomes a dot-underlined phrase, not a skewed one. */
+.article-body em {
+  font-style: normal;
+  text-emphasis: filled dot;
+  /* Horizontal: dots above the characters (over, right = top in LTR).
+     Vertical-rl: browser default is "over" which maps to the physical right —
+     the traditional 旁注 position in printed 古籍. Explicit here for clarity. */
+  text-emphasis-position: over right;
+}
+/* In vertical-rl the "over" side is the physical right, which is correct for
+   classical Chinese. Consolidated into the vertical block above. */
+
+/* Footnote markers — the books that carry them use <sup>(1)</sup> style
+   inline notes; render them as small accent superscripts so the note signal
+   reads at a glance without shouting. */
+.article-body sup {
+  font-size: 0.72em;
+  font-weight: 600;
+  line-height: 0;
+  color: var(--accent-ink);
+}
+
+/* The first figure is a plate, not a magazine banner. RSS-style cover-crop
+   used to shave maps, diagrams, and the opening woodcut of a chapter. */
+
+/* Drop cap — the chapter's first paragraph opens with an oversized first
+   letter, the way a printed book opens its chapters. Sized by the
+   readerDropCap setting: "double" spans two text lines, "triple" three,
+   "off" removes it entirely. One chapter renders at a time, so the first
+   paragraph is unambiguous; empty leading paragraphs are already trimmed by
+   the blank-paragraph preference. */
+:root[data-reader-dropcap="double"] .article-body p.dropcap-target::first-letter {
+  float: left;
+  font-size: 3.1em;
+  line-height: 0.82;
+  padding: 0.07em 0.12em 0 0;
+  font-weight: 700;
+  color: var(--ink);
+}
+:root[data-reader-dropcap="triple"] .article-body p.dropcap-target::first-letter {
+  float: left;
+  font-size: 4.4em;
+  line-height: 0.78;
+  padding: 0.06em 0.12em 0 0;
+  font-weight: 700;
+  color: var(--ink);
+}
+:root[data-reader-dropcap="off"] .article-body p.dropcap-target::first-letter {
+  float: none;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  padding: 0;
+  color: inherit;
+}
+/* Vertical (古籍) always treats the opening letter as plain: a floating
+   oversized glyph anchors to a physical corner, which is not where a column
+   starts. Must out-rank the double/triple rules above — the :root makes it
+   equal, and being later makes it win. */
+:root[data-reader-orientation="vertical"] .article-body p.dropcap-target::first-letter {
+  float: none;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  padding: 0;
+  color: inherit;
+}
+
+/* Chapter-end mark — a thin rule, diamond, thin rule, in the register of a
+   printed book's end-of-chapter ornament. Purely decorative, aria-hidden. */
+.chapter-end-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin: 3.2em 0 1.6em;
+  color: var(--muted-2);
+}
+.chapter-end-mark::before,
+.chapter-end-mark::after {
+  content: "";
+  height: 1px;
+  width: 44px;
+  background: color-mix(in oklch, var(--muted-2) 35%, transparent);
+}
+.cem-diamond {
+  width: 6px;
+  height: 6px;
+  background: color-mix(in oklch, var(--muted-2) 70%, transparent);
+  transform: rotate(45deg);
+  flex-shrink: 0;
+}
+/* Chapter-end mark in vertical mode: consolidated into the vertical block above. */
+
+/* ── typeset presets ──────────────────────────────────────────────────────
+   Named paragraph combinations: "modern" (spaced, unindented — the default),
+   "book" (indented first lines, tighter gaps, like a printed book), "web"
+   (airier gaps). Letter-spacing is the reader's own slider — typeset used
+   to overwrite it, which is why the control appeared to do nothing. */
+/* A book indents every paragraph after the first — the opening paragraph sits
+   flush, which is also how a chapter opening reads. Quoted and list text keeps
+   its own hanging layout, so indentation stops at direct prose. */
+.article-body p:not(blockquote p, li p, td p) {
+  text-indent: var(--reader-indent, 0);
+}
+:root[data-reader-typeset="book"] .article-body p:not(blockquote p, li p, td p) {
+  /* Two 字 when the reader has not picked an indent of their own. */
+  text-indent: var(--reader-indent, 2em);
+}
+:root[data-reader-typeset="book"] .article-body p.dropcap-target {
+  text-indent: 0;
+}
+:root[data-reader-orientation="vertical"] .article-body p.dropcap-target {
+  text-indent: var(--reader-indent, 0);
+}
+:root[data-reader-typeset="web"] .article-body p:not(blockquote p, li p, td p) {
+  margin-block: 0 calc(var(--reader-para-gap, 18px) * 1.5);
+}
+
+/* Justified is what a printed book does, and for CJK it is the norm — every
+   line ends flush because the characters are one width. Ragged-right stays
+   available: on a narrow column justification opens rivers. */
+:root[data-reader-align="justify"] .article-body {
+  text-align: justify;
+  text-justify: inter-character;
+}
+:root[data-reader-orientation="vertical"] .article-body {
+  text-align: start;
+}
+
+/* Blank paragraphs are how a badly converted book fakes spacing; with a real
+   paragraph gap they stack into holes. */
+:root[data-reader-blanks="off"] .article-body p:empty,
+:root[data-reader-blanks="off"] .article-body p:has(> br:only-child) {
+  display: none;
+}
+
+/* ── the reading surface's own paper ───────────────────────────────────────
+   Independent of the app's theme: a warm page at night should not turn the
+   library beige. Each sets the sheet's ink and ground, and the hairline and
+   shadow that separate it from the floor behind it. */
+:root[data-reader-paper="sepia"] .reader,
+:root[data-reader-paper="sepia"] .pdf-reader {
+  --sheet: #F3E9D4;
+  --ink: #3B3122;
+  --ink-2: #55492F;
+  --muted: #857756;
+  --muted-2: #9C8E6D;
+  --hair: #E0D2B4;
+  --line: #E6DAC0;
+}
+:root[data-reader-paper="green"] .reader,
+:root[data-reader-paper="green"] .pdf-reader {
+  --sheet: #DCE9DA;
+  --ink: #23301F;
+  --ink-2: #35472F;
+  --muted: #6A7D63;
+  --muted-2: #82947B;
+  --hair: #C6D8C3;
+  --line: #CEDECB;
+}
+:root[data-reader-paper="gray"] .reader,
+:root[data-reader-paper="gray"] .pdf-reader {
+  --sheet: #23262B;
+  --ink: #D6DBE2;
+  --ink-2: #B9C0C9;
+  --muted: #838C98;
+  --muted-2: #6D7783;
+  --hair: #32363D;
+  --line: #2C3037;
+}
+:root[data-reader-paper="black"] .reader,
+:root[data-reader-paper="black"] .pdf-reader {
+  --sheet: #000000;
+  --ink: #C9CFD8;
+  --ink-2: #AEB5BF;
+  --muted: #7A828D;
+  --muted-2: #646C77;
+  --hair: #1A1C20;
+  --line: #17191D;
+}
+/* A colour of the reader's own. Only the ground is chosen; the ink is derived
+   from it (see App.vue) so no pick lands as pale grey on white. */
+:root[data-reader-paper="custom"] .reader,
+:root[data-reader-paper="custom"] .pdf-reader {
+  --sheet: var(--reader-custom-bg);
+  --ink: var(--reader-custom-ink);
+  --ink-2: var(--reader-custom-ink-2);
+  --muted: var(--reader-custom-muted);
+  --muted-2: var(--reader-custom-muted);
+  --hair: var(--reader-custom-hair);
+  --line: var(--reader-custom-hair);
+}
+
+/* The letters' own colour, independent of the paper. "auto" leaves the
+   paper's ink alone; each named ink pins the whole family — the text, its
+   secondary shades, the muted notes — so contrast survives any paper.
+   Scoped to the article: the toolbar and dock stay chrome, whatever colour
+   the words are set in. */
+:root[data-reader-ink="black"] .article {
+  --ink: #131619;
+  --ink-2: #3A4048;
+  --muted: #5E6670;
+  --muted-2: #77808B;
+}
+:root[data-reader-ink="gray"] .article {
+  --ink: #3D444C;
+  --ink-2: #58616B;
+  --muted: #7A838D;
+  --muted-2: #939CA6;
+}
+:root[data-reader-ink="sepia"] .article {
+  --ink: #4A3826;
+  --ink-2: #6B5438;
+  --muted: #8A7557;
+  --muted-2: #A08A68;
+}
+:root[data-reader-ink="custom"] .article {
+  --ink: var(--reader-ink-custom);
+  /* The reader picked one colour; the supporting tones are that same colour
+     washed toward the paper, so they stay quiet behind it. */
+  --ink-2: color-mix(in oklch, var(--reader-ink-custom) 62%, var(--sheet));
+  --muted: color-mix(in oklch, var(--reader-ink-custom) 38%, var(--sheet));
+  --muted-2: color-mix(in oklch, var(--reader-ink-custom) 30%, var(--sheet));
+}
+
+/* Paper grain: tileable texture images over the reading surface, for readers
+   who want the page to feel printed rather than lit. Low-alpha warm greys, so
+   they tint with whatever paper colour is chosen instead of painting over it.
+   Only the text reading surface wears them — a PDF page is a picture with its
+   own paper in it. Regenerate the images with scripts/gen_textures.py. */
+:root[data-reader-texture="wood"] .reader-v2 .reader-scroll {
+  background-image: url("../assets/textures/wood.png");
+}
+:root[data-reader-texture="fibre"] .reader-v2 .reader-scroll {
+  background-image: url("../assets/textures/fibre.png");
+}
+:root[data-reader-texture="grain"] .reader-v2 .reader-scroll {
+  background-image: url("../assets/textures/grain.png");
+}
+:root[data-reader-texture="grid"] .reader-v2 .reader-scroll {
+  background-image: url("../assets/textures/grid.png");
+}
+
+/* Night paper — a warm lamplight cast over the reading surface only. The
+   chrome keeps its cool slate; the page itself gets a faint warm glow so it
+   reads as paper under a lamp rather than a black monitor. */
+[data-theme="dark"] .reader-v2 {
+  background:
+    radial-gradient(110% 85% at 50% -8%, rgba(244, 208, 158, 0.06), transparent 52%),
+    var(--sheet);
+}
+
+/* Line-number gutter — a proofing aid: one number per visual line along the
+   chapter's left edge, in reading order, drawn over nothing. Sized for up to
+   four digits; the gutter sits in the page margin, outside the text column. */
+.reader-line-nums {
+  position: absolute;
+  top: 0;
+  left: -58px;
+  width: 46px;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1.45;
+  color: var(--muted-2);
+  opacity: 0.7;
+  pointer-events: none;
+  user-select: none;
+}
+.reader-line-nums span {
+  position: absolute;
+  right: 0;
+  transform: translateY(-0.5px);
+}
+
+:root[data-reader-columns="1"][data-reader-linenumbers="false"] .reader-scroll .article-body {
+  /* Long chapters scroll in one smooth pass: content off-screen is skipped
+     until it is needed. Line numbers measure the whole chapter, so the skip
+     only applies when they are off — in either orientation. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 800px;
+}
+/* `content-visibility` + vertical-rl + a sideways scroller keeps asking
+   whether each box is on screen, and the answer changes as columns wrap.
+   That loop is worse than painting the chapter. */
+:root[data-reader-orientation="vertical"][data-reader-columns="1"][data-reader-linenumbers="false"] .reader-scroll .article-body {
+  content-visibility: visible;
+  contain-intrinsic-size: auto;
+}
+/* Grayscale applies to the page, not the app: the chrome around it stays
+   legible and the library keeps its cover art. */
+:root[data-reader-gray="true"] .reader-scroll {
+  filter: grayscale(1);
+}
+
+/* Warm light: an amber wash over the page only. Multiply rather than a sepia
+   filter, which would drain the colour out of illustrations. */
+.reader-warm {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  /* Under the reader's chrome, not over it. The reader stacks in a narrow band
+     — the toolbar at 2, the overlay's own close button at 3 — and anything
+     here that climbs above the toolbar climbs above that close button too,
+     which sits inside the toolbar's corner and stops taking clicks. The
+     drawers (the contents sheet, the image viewer) sit far above all of it on
+     purpose. */
+  z-index: 1;
+  background: #FFB55A;
+  mix-blend-mode: multiply;
+  opacity: var(--reader-warmth, 0);
+}
+/* Content starts flush under the meta row even when it opens with a heading,
+   and doesn't trail padding when it ends with one. */
+.article-body > :first-child { margin-top: 0; }
+.article-body > :last-child { margin-bottom: 0; }
+/* Footnote markers must not bump the line box open. */
+.article-body sup, .article-body sub { line-height: 1; }
+/* Tighter, grotesque section headings — modern/technical, not editorial. h2
+   carries a short accent tick in the left margin as a section marker. Sizes in
+   em so the hierarchy tracks the reader-size slider instead of collapsing into
+   the body at larger settings. */
+.article-body h1 {
+  /* Body content (feed/epub) often opens with an <h1>; without a rule it
+     renders at the UA default ~2em, dwarfing the chapter title above and
+     breaking the h2–h6 ladder. Treat it as the top of the in-body ladder. */
+  font-size: 1.45em;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin: 1.1em 0 0.4em;
+  line-height: 1.25;
+  text-wrap: balance;
+  text-autospace: normal;
+}
+.article-body h2 {
+  font-size: 1.3em;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin-block: 1.1em 0.4em;
+  line-height: 1.3;
+  position: relative;
+  text-wrap: balance;
+  text-autospace: normal;
+}
+.article-body h2::before {
+  content: "";
+  position: absolute;
+  left: -18px;
+  top: 0.24em;
+  width: 4px;
+  height: 0.82em;
+  background: var(--ink-2);
+  border-radius: 2px;
+}
+.article-body h3 {
+  font-size: 1.12em;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  margin-block: 0.95em 0.3em;
+  line-height: 1.35;
+  text-wrap: balance;
+  text-autospace: normal;
+}
+/* Deep headings (h4–h6) — rare in feeds but they shouldn't render as plain
+   browser defaults towering over the body. h5/h6 fall back to small caps-ish
+   labels, the "instrument panel" register. */
+.article-body h4 {
+  font-size: 1em;
+  font-weight: 700;
+  margin-block: 0.9em 0.25em;
+  line-height: 1.4;
+}
+.article-body h5, .article-body h6 {
+  font-family: var(--ui);
+  font-size: 0.78em;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  margin: 1.4em 0 0.35em;
+}
+/* Blockquote as a quiet mark — moonlight bar, almost no fill. Stays upright
+   rather than becoming an italic-serif pull quote. */
+.article-body blockquote {
+  margin: 1.5em 0;
+  padding: 12px 16px;
+  border-left: 2px solid color-mix(in oklch, var(--accent) 70%, transparent);
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in oklch, var(--accent) 4%, transparent);
+  color: var(--ink-2);
+  font-style: normal;
+}
+.article-body blockquote p:last-child { margin-bottom: 0; }
+/* Inline code as a bordered chip. */
+.article-body code {
+  font-family: var(--mono);
+  font-size: 0.86em;
+  padding: 1px 6px;
+  background: var(--hover);
+  border: 1px solid var(--hair);
+  border-radius: 5px;
+  color: var(--ink);
+}
+/* Code block as a quiet inset sheet — no terminal stripe. */
+.article-body pre {
+  background: var(--panel);
+  border: 1px solid var(--hair-strong);
+  padding: 16px 18px;
+  border-radius: 8px;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  /* Track the reader-size slider (0.78em ≈ 13px at the 17px default) instead
+     of pinning code at 13px under a 20px body. */
+  font-size: max(0.78em, 12px);
+  line-height: 1.55;
+  color: var(--ink-2);
+  tab-size: 4;
+}
+.article-body pre code { background: transparent; padding: 0; border: 0; }
+/* Links read as accent text, not ink-with-underline — a cleaner, app-like link. */
+.article-body a {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklch, var(--accent) 45%, transparent);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+  transition: color .12s, text-decoration-color .12s, text-decoration-thickness .12s;
+}
+.article-body a:hover {
+  color: var(--accent);
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 1.5px;
+}
+.article-body figure {
+  margin: 1.6em 0;
+}
+/* figure supplies the vertical rhythm — without this the img rule below adds
+   its own 1.2em inside the figure and the caption drifts away from its image. */
+.article-body figure img { margin: 0 auto; }
+.article-body figcaption {
+  font-family: var(--ui);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  text-align: center;
+  margin-top: 8px;
+}
+.article-body ul, .article-body ol {
+  padding-inline-start: 1.3em;
+  margin-block: 0 1em;
+}
+.article-body li {
+  margin: 0.3em 0;
+  text-wrap: pretty;
+}
+/* Accent bullets echo the h2 tick; ordered lists count in aligned figures. */
+.article-body ul > li::marker { color: var(--accent); }
+.article-body ol > li::marker {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+/* A nested list is part of its parent item, not a new block. */
+.article-body li > ul, .article-body li > ol { margin: 0.3em 0; }
+/* Section rule — a short centred bar in the book's register, the way a
+   printed book marks a break, rather than a hairline spanning the column. */
+.article-body hr {
+  border: 0;
+  margin: 2.2em auto;
+  width: 6em;
+  height: 2px;
+  border-radius: 1px;
+  background: color-mix(in oklch, var(--muted-2) 45%, transparent);
+}
+
+.tag {
+  font-size: 11.5px;
+  color: var(--muted);
+  padding: 3px 9px;
+  border-radius: 12px;
+  background: var(--hover);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+.tag:hover { background: var(--accent-soft); color: var(--accent-ink); }
+
+/* AI summary drawer */
+/* Inline summary card: lives at the top of the article body, so it sits in the
+   same column as the article and fills the reader's empty top space instead of
+   floating in the margin. Mounted only while open (v-if on the toolbar toggle). */
+.ai-drawer {
+  margin: 6px 0 26px;
+  background: color-mix(in oklch, var(--sheet) 78%, var(--panel));
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+  overflow: hidden;
+  animation: ai-card-in .22s cubic-bezier(.22,.61,.36,1);
+}
+@keyframes ai-card-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+
+
+
+
+.ai-generating {
+  display: inline-flex; align-items: center; gap: 7px;
+  margin-top: 14px; color: var(--muted); font-size: 11.5px;
+}
+
+.ai-body {
+  padding: 8px 18px 16px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+.ai-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.ai-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.ai-dot {
+  width: 6px; height: 6px;
+  background: var(--accent);
+  border-radius: 50%;
+  animation: ai-pulse 1.2s infinite;
+}
+.ai-dot:nth-child(2) { animation-delay: 0.2s; }
+.ai-dot:nth-child(3) { animation-delay: 0.4s; }
+@keyframes ai-pulse {
+  0%, 80%, 100% { opacity: 0.3; transform: scale(0.8); }
+  40% { opacity: 1; transform: scale(1); }
+}
+
+/* Empty state */
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--muted);
+  font-size: 13px;
+  gap: 12px;
+}
+.empty .glyph {
+  width: 56px; height: 56px;
+  border-radius: 14px;
+  background: var(--icon-well);
+  border: 1px solid var(--hair);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-2);
+}
+.empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--ink-2);
+}
+.empty-hint {
+  font-size: 12px;
+  color: var(--muted-2);
+  line-height: 1.5;
+  max-width: 28em;
+  text-align: center;
+}
+/* On the dark reader surface --panel is *darker* than --reader, so the glyph
+   reads as a black tile punched into the page. Lift it with a faint neutral
+   wash instead — the same way active rows lift in dark — so it sits as a quiet
+   mark on the sheet, not a hole in it. */
+[data-theme="dark"] .empty .glyph { background: var(--icon-well); }
+.empty-retry {
+  background: var(--panel);
+  border: 1px solid var(--hair);
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 6px 12px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background .12s, color .12s;
+}
+.empty-retry:hover { background: var(--hover); color: var(--ink); }
+.empty-retry:disabled { opacity: 0.5; cursor: default; }
+
+
+/* ====== Full-screen reading overlay ====== */
+/* The reader isn't a grid pane — it covers the window as an overlay while an
+   article is open, with ‹ › edge arrows and a close button (wired in App.vue).
+   ← → flip articles, Esc / ✕ closes; the article list widens to fill the window. */
+.reader-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--sheet);
+  display: flex;
+  animation: reader-overlay-in .22s cubic-bezier(.22, .61, .36, 1);
+}
+.reader-overlay > .reader {
+  flex: 1;
+  min-width: 0;
+}
+/* Reserve room for the absolutely-positioned close button and leave the same
+   2px gap the toolbar uses between buttons, so eye / open / close read as one
+   evenly-spaced group (close is at right:12 + 28px wide → clear it by 40px). */
+.reader-overlay .reader-toolbar { padding-right: 40px; }
+.reader-overlay .reader-toolbar-v2 {
+  height: 48px;
+  padding-left: 16px;
+  padding-right: 40px;
+}
+/* macOS: clear the overlaid traffic lights on the left, and grow the toolbar to
+   the macOS unified-toolbar height (52px) so the centred icons land on the
+   traffic lights' vertical centre (~26px) instead of sitting ~7px above them.
+   The close button gets the matching top offset below. */
+:root[data-platform="mac"][data-native-chrome="true"] .reader-overlay .reader-toolbar {
+  padding-left: 100px;
+  height: 52px;
+}
+:root[data-platform="mac"][data-native-chrome="true"] .reader-overlay .reader-toolbar-v2 {
+  /* Traffic lights occupy ~78px; 100 leaves a full button-width of air
+     so the TOC is not glued to them. Fixed — not the reading column. */
+  padding-left: 100px;
+  height: 52px;
+}
+@keyframes reader-overlay-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: none; }
+}
+
+.reader-overlay-close {
+  position: absolute;
+  /* Sits in the toolbar's right corner — match the action buttons exactly so
+     the close lines up with the eye/open icons: a 28px button fills the 28px
+     toolbar band, sharing the 7px radius. */
+  top: 10px;
+  right: 12px;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  z-index: 3;
+  transition: background .14s var(--ease-out), color .14s var(--ease-out), border-color .14s var(--ease-out), transform .12s var(--ease-out);
+}
+.reader-overlay-close:hover {
+  background: var(--hover);
+  border-color: var(--hair);
+  color: var(--ink);
+}
+.reader-overlay-close:active { transform: scale(0.92); }
+/* macOS: match the taller 52px overlay toolbar so the close lines up with the
+   action icons (and thus the traffic lights) — centre a 28px button at y≈26. */
+:root[data-platform="mac"][data-native-chrome="true"] .reader-overlay-close { top: 12px; }
+/* Focus mode: the close steps aside with the rest of the chrome. Hovering
+   its own corner still finds it — opacity 0 is not pointer-events none —
+   and revealing the bar reveals the close with it. */
+:root[data-focus="true"] .reader-overlay-close {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .18s ease, background .12s, color .12s;
+}
+:root[data-focus="true"] .reader-overlay-close:hover,
+:root[data-focus="true"] .reader-overlay-close:focus-visible,
+:root[data-focus="true"] .reader-overlay:has(.reader-chrome:hover) .reader-overlay-close,
+:root[data-focus="true"] .reader-overlay:has(.reader-chrome-hotzone:hover) .reader-overlay-close,
+:root[data-focus="true"] .reader-overlay:has(.reader-chrome:focus-within) .reader-overlay-close,
+:root[data-focus="true"] .reader-overlay:has(.toc-backdrop) .reader-overlay-close,
+:root[data-focus="true"] .reader-overlay:has(.rp) .reader-overlay-close,
+:root[data-focus="true"] .reader-overlay:has(.tr-pop) .reader-overlay-close,
+:root[data-focus="true"] .reader-overlay:has(.tb-more-menu) .reader-overlay-close {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+
+/* Article transition — kept subtle; no opacity-zero starting frame
+   to avoid screenshot-tool / reduced-motion edge cases */
+.reader-content {
+  animation: rc-in .3s ease-out;
+}
+[data-reader-orientation="vertical"] .article.reader-content {
+  animation: none;
+}
+[data-reader-orientation="vertical"] .article.reader-content.chapter-in {
+  animation: chapter-in-vert .3s cubic-bezier(.22, .61, .36, 1);
+}
+@keyframes rc-in {
+  0%   { transform: translateY(8px); }
+  100% { transform: none; }
+}
+
+/* Selection */
+::selection { background: var(--accent-soft); color: var(--accent-ink); }
+/* In dark, --accent-soft is a low-lightness blue; dragged across a whole run of
+   text it can flood as a heavy block (the same "accent must not fill" problem
+   the active row solves). So selection gets a faint cool lift instead and keeps
+   the text its own ink colour. */
+[data-theme="dark"] ::selection { background: rgba(120, 165, 230, 0.20); color: var(--ink); }
+/* Within the reading surface, selection is ink on the paper — an accent wash
+   under the page's own ink instead of the chrome's blue. Sits after the dark
+   global rule so it wins at equal specificity. */
+.article-body ::selection {
+  background: color-mix(in oklch, var(--accent) 30%, transparent);
+  color: var(--ink);
+}
+
+
+/* rendered article images */
+.article-body img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  box-shadow: var(--shadow-card);
+  margin: 1.2em auto;
+  display: block;
+  cursor: zoom-in;
+  object-fit: contain;
+  background: color-mix(in oklch, var(--muted-2) 10%, transparent);
+}
+.article-body img.img-ornament {
+  display: inline;
+  width: auto;
+  height: 1.05em;
+  max-width: 2.2em;
+  max-height: 1.2em;
+  margin: 0 0.14em;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  cursor: default;
+  vertical-align: -0.12em;
+}
+.article-body img.img-missing {
+  min-height: 4.5em;
+  box-shadow: none;
+  cursor: default;
+  background: color-mix(in oklch, var(--muted-2) 16%, transparent);
+  outline: 1px dashed var(--hair);
+  outline-offset: -1px;
+}
+
+
+/* Embedded players (YouTube / bilibili …) and stray iframes: never wider than
+   the column; video embeds keep 16:9 when scaled down. */
+.article-body iframe {
+  max-width: 100%;
+  border: 0;
+  border-radius: 8px;
+}
+.article-body iframe[src*="youtube."], .article-body iframe[src*="youtu.be"],
+.article-body iframe[src*="bilibili."], .article-body iframe[src*="vimeo."] {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  margin: 1.2em 0;
+}
+.article-body audio { width: 100%; margin: 1.2em 0; }
+/* Full-brightness photos glare against the dark sheet; ease them back and
+   restore on hover for a closer look. */
+[data-theme="dark"] .article-body img:not(.img-ornament):not(.img-missing),
+[data-theme="dark"] .article-hero {
+  filter: brightness(0.94);
+  transition: filter 0.15s;
+}
+[data-theme="dark"] .article-body img:not(.img-ornament):hover,
+[data-theme="dark"] .article-hero:hover { filter: none; }
+/* The reader's lead/hero image is a direct child of .article (a sibling of the
+   title/meta), NOT inside .article-body — so `.article-body img` never reaches
+   it, and a large source image would overflow the reading sheet and clip at the
+   window edge. Constrain it to the column (centered when it's smaller). */
+.article-hero {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 16px auto 6px;
+  border-radius: 10px;
+}
+/* Tables scroll sideways instead of squeezing every column to a one-character
+   sliver (or blowing the sheet open) when the source table is wider than the
+   reading column. */
+.article-body table {
+  border-collapse: collapse;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 1.2em 0;
+  font-size: 0.92em;
+  line-height: 1.5;
+}
+.article-body th, .article-body td { border: 1px solid var(--hair); padding: 7px 12px; }
+.article-body tr:nth-child(even) td {
+  background: color-mix(in oklch, var(--panel) 55%, transparent);
+}
+.article-body tbody tr:hover td { background: var(--hover); }
+.article-body th {
+  background: var(--panel);
+  font-weight: 650;
+  text-align: left;
+  white-space: nowrap;
+}
+.article-body tbody tr:nth-child(even) td {
+  background: color-mix(in oklch, var(--ink) 2.5%, transparent);
+}
+
+
+
+
+/* AI drawer — markdown prose (real streaming output) */
+.ai-prose { overflow-wrap: break-word; }
+.ai-prose p { margin: 0 0 0.8em; }
+.ai-prose h1, .ai-prose h2, .ai-prose h3 {
+  font-size: 13px; font-weight: 650; margin: 1em 0 0.4em; color: var(--ink);
+}
+.ai-prose ul, .ai-prose ol { padding-left: 18px; margin: 0 0 0.8em; }
+.ai-prose li { margin: 4px 0; }
+.ai-prose code {
+  font-family: var(--mono); font-size: 0.85em;
+  background: var(--hover); padding: 1px 5px; border-radius: 4px;
+}
+.ai-prose strong { color: var(--ink); font-weight: 600; }
+
+
+
+
+
+
+
+/* list loading skeleton */
+.sk-line {
+  height: 9px; border-radius: 6px;
+  background: linear-gradient(
+    110deg,
+    var(--hover) 20%,
+    color-mix(in oklch, var(--selected) 85%, var(--sheet)) 42%,
+    var(--hover) 65%
+  );
+  background-size: 220% 100%;
+  animation: sk 1.4s ease-in-out infinite;
+  margin-bottom: 8px;
+}
+@keyframes sk { to { background-position: -220% 0; } }
+
+
+/* The line being read aloud. Painted through the Custom Highlight API, so it
+   sits over the text without being in it — the <mark>s in this body are the
+   reader's own highlights, and nothing else may add to them. */
+::highlight(hiread-spoken) {
+  background-color: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+
+/* Feed-embedded <video> (see sanitize): keep it within the column like images. */
+.article-body video { max-width: 100%; height: auto; border-radius: 8px; margin: 1.2em 0; display: block; }
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+   READER — table of contents, chapter navigation, chapter summary
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.tb-title-book { font-weight: 550; }
+.tb-title-chapter { color: var(--muted); }
+.tb-title-chapter::before { content: "·"; margin: 0 6px; color: var(--muted-2); }
+
+.toc-backdrop {
+  position: fixed; inset: 0;
+  background: var(--veil);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  z-index: 120;
+  display: flex;
+}
+.toc {
+  width: min(360px, 88vw);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: color-mix(in oklch, var(--sheet) 88%, transparent);
+  backdrop-filter: blur(18px) saturate(1.15);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+  border-right: 1px solid var(--hair-strong);
+  box-shadow: 16px 0 48px oklch(0.18 0.04 255 / 0.22);
+  animation: toc-in 0.2s cubic-bezier(.22, .61, .36, 1);
+}
+@keyframes toc-in {
+  from { transform: translateX(-18px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+:root[data-reduce-motion="true"] .toc { animation: none; }
+
+.toc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 14px 12px 14px;
+}
+:root[data-platform="mac"][data-native-chrome="true"] .reader-overlay .toc-head {
+  padding-top: 52px;
+}
+.toc-title {
+  flex: 1;
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  text-transform: none;
+}
+
+.toc-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 14px 12px;
+  padding: 0 11px;
+  height: 28px;
+  border: 1px solid var(--hair);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--muted);
+  transition: border-color .12s, box-shadow .12s;
+}
+.toc-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 18%, transparent);
+}
+.toc-search input {
+  flex: 1;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.toc-search input:focus { outline: none; }
+
+.toc-tabs {
+  display: flex;
+  gap: 3px;
+  margin: 0 14px 10px;
+  padding: 3px;
+  background: var(--hover);
+  border: 1px solid var(--hair);
+  border-radius: 11px;
+}
+.toc-tabs button {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px 4px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background .12s, color .12s, box-shadow .12s;
+}
+.toc-tabs button:hover { color: var(--ink-2); }
+.toc-tabs button.on {
+  background: var(--sheet);
+  color: var(--accent-ink);
+  box-shadow: var(--shadow-raise);
+}
+.toc-tab-count {
+  font-size: 10.5px;
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--mono);
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--accent) 12%, transparent);
+}
+
+.toc-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 10px 28px;
+  scrollbar-gutter: stable;
+}
+
+.toc-note {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  padding: 11px 12px;
+  margin-bottom: 4px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: none;
+  text-align: left;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+  transition: background .12s, border-color .12s;
+}
+.toc-note:hover {
+  background: var(--hover);
+  border-color: var(--hair);
+}
+.toc-note-quote {
+  border-left: 3px solid var(--accent);
+  padding-left: 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.toc-note-note {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-style: italic;
+  padding-left: 13px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.toc-note-meta {
+  font-size: 11px;
+  color: var(--muted-2);
+  padding-left: 13px;
+  font-family: var(--mono);
+}
+
+.toc-mark {
+  display: flex;
+  align-items: center;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  margin-bottom: 3px;
+  transition: background .12s, border-color .12s;
+}
+.toc-mark:hover {
+  background: var(--hover);
+  border-color: var(--hair);
+}
+.toc-mark-go {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 4px 10px 12px;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+.toc-mark-label {
+  font-size: 13px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.toc-mark-meta {
+  font-size: 11px;
+  color: var(--muted-2);
+  font-family: var(--mono);
+}
+.toc-mark-del {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted-2);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity .12s, color .12s, background .12s;
+}
+.toc-mark:hover .toc-mark-del { opacity: 1; }
+@media (hover: none) {
+  .toc-mark-del { opacity: 1; }
+}
+.toc-mark-del:hover {
+  color: var(--danger, #e5484d);
+  background: color-mix(in oklch, var(--danger, #e5484d) 10%, transparent);
+}
+.toc-mark-del:focus-visible { opacity: 1; }
+.toc-empty {
+  padding: 36px 16px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+  line-height: 1.5;
+}
+
+.toc-item,
+.toc-hit {
+  content-visibility: visible;
+  contain-intrinsic-size: auto;
+}
+.toc-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: calc(var(--row-py) - 5px) var(--list-px);
+  border: 0;
+  background: none;
+  border-radius: 10px;
+  text-align: left;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  position: relative;
+  transition: background .12s, color .12s;
+}
+.toc-item:hover { background: var(--hover); }
+.toc-item.current {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.toc-item-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.toc-section {
+  font-size: 12px;
+  color: var(--muted);
+  min-height: 28px;
+  height: auto;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+.toc-section .toc-item-title { white-space: normal; overflow: visible; line-height: 1.35; }
+.toc-section.current { font-weight: 550; }
+.toc-section::before {
+  content: "";
+  position: absolute;
+  left: 14px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line);
+}
+.toc-section.current { background: transparent; color: var(--accent-ink); font-weight: 550; }
+.toc-section.current::before { background: var(--accent); width: 2px; }
+.toc-item-time { font-size: 11px; color: var(--muted-2); flex-shrink: 0; }
+
+.toc-hit {
+  display: flex; flex-direction: column; gap: 3px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0; background: none;
+  border-radius: 10px;
+  text-align: left;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+.toc-hit:hover { background: var(--hover); }
+.toc-hit-chapter { font-size: 11px; color: var(--muted); }
+.toc-hit-snippet { font-size: 12.5px; line-height: 1.5; }
+.toc-hit-snippet mark, .cp-snippet mark {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-radius: 2px;
+}
+
+.cp-snippet {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The way back from a followed link. Sits with the chapter navigation, since
+   both answer "where do I go from here", but reads as an aside. */
+.link-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 22px 0 0;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--hair);
+  background: color-mix(in oklch, var(--sheet) 72%, var(--panel));
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: color .12s, border-color .12s;
+}
+.link-back:hover { color: var(--accent-ink); border-color: var(--accent); }
+
+.chapter-nav {
+  display: flex; justify-content: space-between; gap: 12px;
+  margin-top: 48px;
+  padding-top: 20px;
+  border-top: 1px solid var(--hair);
+}
+.chapter-nav-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  background: color-mix(in oklch, var(--sheet) 72%, var(--panel));
+  color: var(--ink-2);
+  font: inherit; font-size: 12.5px;
+  cursor: pointer;
+}
+.chapter-nav-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-ink); }
+.chapter-nav-btn:disabled { opacity: 0.4; cursor: default; }
+
+.chapter-summary {
+  margin: 0 0 28px;
+  padding: 16px 18px;
+  border: 1px solid var(--hair);
+  border-radius: 14px;
+  background: color-mix(in oklch, var(--sheet) 82%, var(--panel));
+  box-shadow: var(--shadow-raise);
+}
+.chapter-summary-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  color: var(--ink);
+}
+.chapter-summary-head > span:first-of-type { flex: 1; }
+.chapter-summary-head .tb-btn { margin-left: 0; }
+.chapter-summary-head .ai-generating {
+  margin-top: 0;
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 500;
+  font-family: var(--mono);
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  text-transform: none;
+}
+.chapter-summary .ai-body {
+  padding: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+.chapter-summary .ai-error {
+  font-size: 13px;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   PDF — rasterized pages
+   ══════════════════════════════════════════════════════════════════════════ */
+
+.pdf-reader { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }
+.pdf-text { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }
+/* A PDF reflowed as prose still pages by scrollTop. A 古籍 setting on the
+   root would flip this scroller to vertical-rl and leave paging dead. */
+[data-reader-orientation="vertical"] .pdf-text .reader-scroll {
+  writing-mode: horizontal-tb;
+  direction: ltr;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+/* The floor of the PDF reading surface follows the reading background, the
+   same --sheet the text reader's page sits on — not the app's theme. The
+   document pages themselves stay white (or whatever tonePixels paints them). */
+.pdf-scroll { flex: 1; overflow: auto; background: var(--sheet); }
+.pdf-pages {
+  display: flex; flex-direction: column; align-items: center;
+  gap: 14px;
+  padding: 20px 20px 60px;
+}
+/* A page box keeps its size whether or not it currently holds a canvas, so the
+   scrollbar stays honest and nothing jumps as pages are drawn and released. */
+/* The box behind a page, which shows while the page is still being drawn and
+   around it if it does not fill the box. It has to match what tonePixels will
+   do to the page itself — the pairing is stated here and in lib/pdfPaper's
+   toneFor, and they are read together. */
+:root[data-reader-paper="gray"] .pdf-page,
+:root[data-reader-paper="black"] .pdf-page,
+:root[data-theme="dark"]:not([data-reader-paper="sepia"]):not([data-reader-paper="green"]) .pdf-page {
+  background: #14171b;
+}
+:root[data-reader-paper="sepia"] .pdf-page { background: #f3e9d4; }
+:root[data-reader-paper="green"] .pdf-page { background: #dce9da; }
+
+.pdf-page {
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(6, 11, 20, 0.2), 0 8px 24px rgba(6, 11, 20, 0.16);
+  border-radius: 2px;
+  max-width: 100%;
+  flex: none;
+  overflow: hidden;
+  /* The text layer inside is absolutely positioned against this. */
+  position: relative;
+}
+
+/* While a page is still being drawn it is an empty box; give it a soft
+   shimmer sweep instead of a dead rectangle, so the first paint of a large
+   PDF and fast scrolling don't flash blank. It sits over the theme's page
+   colour (background-color stays, the image is a translucent highlight) and
+   stops the moment the canvas mounts (:has(canvas)). This must sit after the
+   plain `.pdf-page` rule: its `background: #fff` shorthand would otherwise
+   reset background-image back to none. */
+.pdf-page:not(:has(canvas)) {
+  background-image: linear-gradient(
+    100deg,
+    transparent 40%,
+    color-mix(in oklch, var(--muted-2) 12%, transparent) 50%,
+    transparent 60%
+  );
+  background-size: 200% 100%;
+  animation: pdf-shimmer 1.4s ease infinite;
+}
+/* A full sweep: the highlight enters from the right (200%) and exits left
+   (-200%); the shared sk keyframe only moves 0% → -200%, which would sit
+   static most of the cycle. */
+@keyframes pdf-shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+.pdf-page canvas { display: block; }
+
+.hl-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.hl-pdf-mark {
+  position: absolute;
+  pointer-events: auto;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  mix-blend-mode: multiply;
+}
+[data-theme="dark"] .hl-pdf-mark,
+:root[data-reader-paper="gray"] .hl-pdf-mark,
+:root[data-reader-paper="black"] .hl-pdf-mark {
+  mix-blend-mode: screen;
+}
+.pdf-links {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+.pdf-link {
+  position: absolute;
+  pointer-events: auto;
+  cursor: pointer;
+  background: transparent;
+}
+.pdf-link:hover {
+  background: color-mix(in oklch, var(--accent) 14%, transparent);
+}
+
+/* ── the page's own text, laid over its picture ──────────────────────────────
+   Vendored from pdfjs-dist 6.2's pdf_viewer.css rather than written fresh: the
+   custom properties below are a contract with what TextLayer writes onto each
+   span (--font-height, --scale-x, --rotate), and a version that guesses at it
+   misplaces the text by a few pixels — which is worse than having none, since
+   selecting then quietly gives back the wrong words. The one thing the host
+   owns is --total-scale-factor, set on the page box from the zoom.
+
+   Checked against a real book at 130%: all 37 runs on the page sat over inked
+   pixels, and a selection across three of them returned their text in order. */
+.textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  z-index: 1;
+  line-height: 1;
+  text-align: initial;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+}
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.textLayer .markedContent { display: contents; }
+.textLayer span[role="img"] { user-select: none; cursor: default; }
+/* The selection has to be visible over a page that is already inked. */
+.textLayer ::selection { background: var(--accent-soft); color: transparent; }
+/* The generic dark-mode ::selection (rgba(120,165,230,0.20)) ties with the
+   rule above on specificity (0,1,1) and loses on source order, so PDF text
+   used to select with the full-strength light accent-soft block in dark mode;
+   pin it with a higher-specificity dark override — same faint-blue selection
+   the rest of the dark UI uses (the article body keeps its accent wash). */
+[data-theme="dark"] .textLayer ::selection { background: rgba(120, 165, 230, 0.20); }
+.pdf-bar-hotzone {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 28px;
+  z-index: 2;
+  pointer-events: none;
+}
+:root[data-focus="true"] .pdf-bar-hotzone { pointer-events: auto; }
+.pdf-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 14px 10px;
+  border-top: 1px solid color-mix(in oklch, var(--hair) 70%, transparent);
+  background: var(--sheet);
+  font-size: 11.5px;
+  color: var(--muted);
+  position: relative;
+  z-index: 3;
+  transition: opacity .18s ease, visibility .18s;
+}
+:root[data-focus="true"] .pdf-bar {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+:root[data-focus="true"] .pdf-reader:has(.pdf-bar-hotzone:hover) .pdf-bar,
+:root[data-focus="true"] .pdf-bar:hover,
+:root[data-focus="true"] .pdf-bar:focus-within {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+/* Page navigation: the control a 400-page PDF is actually read with. */
+/* Two-way switch in the toolbar, for which view a book is open in. */
+.tb-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  margin-left: 4px;
+  border-radius: 7px;
+  background: var(--hover);
+}
+.tb-seg button {
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+.tb-seg button:hover { color: var(--ink-2); }
+.tb-seg button.on {
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .07), 0 0 0 1px var(--hair);
+}
+
+.pdf-jump { display: inline-flex; align-items: baseline; gap: 4px; }
+.pdf-jump-input {
+  width: 44px;
+  padding: 3px 5px;
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: var(--sheet);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.pdf-jump-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pdf-jump-total { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pdf-bar-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--hair);
+  margin: 0 4px;
+}
+.pdf-fit {
+  padding: 4px 9px;
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: color .12s, border-color .12s;
+}
+.pdf-fit:hover { color: var(--accent-ink); border-color: var(--accent); }
+.pdf-fit.on { color: var(--accent-ink); border-color: var(--accent); background: var(--accent-soft); }
+
+.pdf-zoom { min-width: 40px; text-align: center; }
+.pdf-zoom-btn {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 8px;
+  cursor: pointer;
+  transition: background .12s, border-color .12s, color .12s;
+}
+.pdf-zoom-btn:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: var(--hair-strong);
+  color: var(--ink);
+}
+.pdf-zoom-btn:disabled {
+  cursor: default;
+  color: var(--muted);
+}
+.pdf-meta {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.pdf-pageno { font-variant-numeric: tabular-nums; }
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+   READER TYPOGRAPHY — the panel over the page
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* The toolbar's own affordance: two letters, because that is what every
+   reading app has trained the hand to look for. */
+.tb-aa {
+  font-family: var(--serif);
+  font-size: 14px;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+
+
+/* ── the panel over a book ────────────────────────────────────────────────── */
+.rp {
+  position: absolute;
+  top: calc(var(--reader-chrome-h, 28px) + 8px);
+  right: 14px;
+  z-index: 20;
+  width: min(388px, calc(100vw - 28px));
+  max-height: min(78vh, 660px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  border: 1px solid var(--hair-strong);
+  background: color-mix(in oklch, var(--sheet) 93%, transparent);
+  backdrop-filter: blur(18px) saturate(1.2);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  box-shadow: var(--shadow-pop);
+  animation: cp-pop .2s cubic-bezier(.22, .61, .36, 1);
+  overflow: hidden;
+}
+[data-reader-orientation="vertical"] .rp {
+  right: auto;
+  left: 14px;
+}
+.reader-overlay {
+  --reader-chrome-h: 48px;
+}
+:root[data-platform="mac"][data-native-chrome="true"] .reader-overlay {
+  --reader-chrome-h: 52px;
+}
+:root[data-platform="mac"][data-native-chrome="true"][data-reader-orientation="vertical"] .rp {
+  left: max(14px, 80px);
+}
+.rp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 12px 10px 16px;
+}
+.rp-head strong { font-size: 13.5px; font-weight: 600; color: var(--ink); }
+.rp-close {
+  width: 26px; height: 26px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 7px;
+  background: transparent; color: var(--muted); cursor: pointer;
+  transition: background .12s, color .12s;
+}
+.rp-close:hover { background: var(--hover); color: var(--ink); }
+
+.rp-tabs {
+  display: flex;
+  gap: 2px;
+  margin: 0 16px 8px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--hover);
+}
+.rp-tabs button {
+  flex: 1 1 0;
+  padding: 6px 4px;
+  border: 0; border-radius: 8px;
+  background: transparent; color: var(--ink-2);
+  font: inherit; font-size: 12.5px; cursor: pointer;
+  transition: background .14s, color .14s, box-shadow .14s;
+}
+.rp-tabs button.on {
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .07), 0 0 0 1px var(--hair);
+}
+
+.rp-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 0 8px;
+}
+.rp-tabs button {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rs-value {
+  min-width: 52px;
+}
+
+.rp-row { display: flex; align-items: center; gap: 14px; min-height: 40px; padding: 3px 16px; }
+.rp-row-label { flex: 1 1 auto; font-size: 13px; color: var(--ink); }
+.rp-preset-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  width: 176px;
+}
+.rp-preset {
+  display: flex; flex-direction: column; align-items: center; gap: 5px;
+  padding: 7px 4px 6px;
+  border: 1px solid var(--hair); border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink-2); font: inherit; font-size: 11.5px; cursor: pointer;
+  transition: border-color .14s, color .14s, transform .12s;
+}
+.rp-preset:hover { border-color: var(--accent); color: var(--ink); transform: translateY(-1px); }
+.rp-preset.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.rp-preset-swatch { width: 100%; height: 14px; border-radius: 4px; border: 1px solid var(--hair); }
+.rp-preset.day .rp-preset-swatch { background: #FFF8EC; }
+.rp-preset.comfort .rp-preset-swatch { background: #F3E9D4; }
+.rp-preset.night .rp-preset-swatch { background: #23262B; }
+.rp-preset.vertical .rp-preset-swatch {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      #E8D9B8 0 9px,
+      color-mix(in oklch, #8A6A3A 45%, transparent) 9px 10px
+    );
+}
+
+.rp-foot { border-top: 1px solid var(--hair); padding: 10px 16px 12px; }
+.rp-perbook { display: flex; align-items: center; gap: 14px; cursor: pointer; }
+.rp-perbook span { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rp-perbook strong { font-size: 13px; font-weight: 500; color: var(--ink); }
+.rp-perbook em { font-size: 11.5px; font-style: normal; color: var(--muted); line-height: 1.4; }
+.rp-foot-acts { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; }
+.rp-reset, .rp-more {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 10px;
+  border: 0; border-radius: 8px;
+  background: transparent; color: var(--ink-2);
+  font: inherit; font-size: 12.5px; cursor: pointer;
+  transition: background .12s, color .12s;
+}
+.rp-reset:hover:not(:disabled), .rp-more:hover { background: var(--hover); color: var(--ink); }
+.rp-reset:disabled { color: var(--muted); opacity: .5; cursor: default; }
+
+
+/* ═══════════ Reading in pages ═══════════
+   The same chapter, laid out across instead of down: columns as tall as the
+   window, and a view over them that moves by whole pages.
+
+   Two things this depends on, both found by measuring rather than by reasoning:
+
+   The scroller is one page *and one gutter* wide. Column starts are a gutter
+   further apart than a page is wide, so a viewport of the page alone drifts by
+   a gutter every turn — 79 turns to cross 72 columns — and the reader ends up
+   looking at half of one page and half of the next. With the gutter included,
+   a turn of one viewport lands exactly on the next page.
+
+   `column-count`, never `column-width`. The width is a hint: ask for 680px
+   columns in a 680px box and the browser lays out 574px ones, and every number
+   computed from the setting is quietly wrong. */
+.reader-scroll.paged {
+  /* The page *is* the reading surface. 单行宽度 must not shrink this box
+     or the left/right turn zones move with the measure. Fill both axes;
+     the 版心 is painted inside the page, not as the page. */
+  display: block;
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  /* The page is the surface. Scroll-mode padding (24/16/96) would
+     shrink every page and leave a blank band under the toolbar. */
+  padding: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  touch-action: none;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  /* The page turn is the animation; a scrollbar under it is furniture. */
+  -ms-overflow-style: none;
+}
+.reader-scroll.paged::-webkit-scrollbar { display: none; }
+.reader-scroll.paged .article {
+  max-width: none;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+/* The page is the whole article — title, cover, body — so a turn does
+   not leave a hole the shape of the chapter head. Columns used to live
+   only on .article-body, whose top sat under the head; page 2+ then
+   opened with that empty band. */
+:root:not([data-reader-orientation="vertical"]) .reader-scroll.paged .article {
+  padding-inline: 0;
+  /* Top: the 版心. Bottom: clear the page number, not a scroll-mode foot. */
+  padding-block: var(--reader-pad-y, 40px) max(36px, calc(var(--reader-pad-y, 40px) * 0.7));
+  column-count: var(--reader-columns, 1);
+  column-gap: 0;
+  column-fill: auto;
+  column-rule: none;
+  /* A lone line left at the page edge reads as a tear. */
+  orphans: 3;
+  widows: 3;
+}
+:root:not([data-reader-orientation="vertical"]) .reader-scroll.paged .article-body {
+  height: auto;
+  column-count: auto;
+  column-gap: normal;
+  column-rule: none;
+}
+:root:not([data-reader-orientation="vertical"]) .reader-scroll.paged .article-head {
+  break-inside: avoid;
+  break-after: avoid;
+  padding-top: 0;
+  margin-bottom: 16px;
+}
+/* 版心: pad the line, do not shrink the box. max-width + auto margins
+   inside a column made each paragraph an island and the next page
+   showed up beside it — 单行宽度 then never looked centred. */
+:root:not([data-reader-orientation="vertical"]) .reader-scroll.paged .article-head,
+:root:not([data-reader-orientation="vertical"]) .reader-scroll.paged .article-body > *,
+:root:not([data-reader-orientation="vertical"]) .reader-scroll.paged .chapter-summary,
+:root:not([data-reader-orientation="vertical"]) .reader-scroll.paged .tr-toggle,
+:root:not([data-reader-orientation="vertical"]) .reader-scroll.paged .link-back,
+:root:not([data-reader-orientation="vertical"]) .reader-scroll.paged .chapter-nav {
+  max-width: none;
+  margin-inline: 0;
+  padding-inline: max(var(--reader-pad-x, 52px), calc((100% - var(--reader-width, 680px)) / 2));
+  box-sizing: border-box;
+}
+/* Column layout — multi-column reading works in both modes now. In scroll
+   mode the body flows into balanced columns that scroll together (a page laid
+   out like a printed book); in paged mode the columns already split by the
+   page height above. Whatever spans the columns — a heading with its text, an
+   image, a table — must not be sliced. */
+:root:not([data-reader-orientation="vertical"]) .reader-scroll .article-body {
+  column-count: var(--reader-columns, 1);
+  column-gap: 2.5em;
+}
+:root:not([data-reader-orientation="vertical"])[data-reader-columns="2"] .reader-scroll:not(.paged) .article-body,
+:root:not([data-reader-orientation="vertical"])[data-reader-columns="3"] .reader-scroll:not(.paged) .article-body {
+  column-rule: 1px solid color-mix(in oklch, var(--muted-2) 16%, transparent);
+}
+.reader-scroll .article-body :is(h1, h2, h3, h4, img, pre, table, figure, blockquote, .chapter-end-mark) {
+  break-inside: avoid;
+}
+/* A heading belongs with what it introduces, and an image cannot be taller
+   than the page it is on. Both measured over a real chapter: 352 elements,
+   nothing clipped, nothing orphaned. */
+.reader-scroll.paged .article-body :is(h1, h2, h3, h4) {
+  break-after: avoid;
+  break-inside: avoid;
+}
+:root:not([data-reader-orientation="vertical"]) .reader-scroll.paged .article-body img {
+  display: block;
+  margin-inline: auto;
+  max-width: 100%;
+  max-height: calc(100% - 2em);
+  object-fit: contain;
+  break-inside: avoid;
+}
+
+/* The line at the foot of the page: where you are, how much is left, what time
+   it is. Quiet enough to be ignored, present enough that a reader two pages
+   into a chapter is not lost — which is what reading in pages did to the
+   chapter's own head, since that is on the first page and nowhere else. */
+.reader-status {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 14px;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0;
+  pointer-events: none;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
+  visibility: visible;
+  transition: opacity .18s ease, visibility 0s;
+}
+.reader-status span + span::before {
+  content: "·";
+  margin: 0 10px;
+  opacity: 0.55;
+}
+.reader-status.hidden {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .18s ease, visibility 0s linear .18s;
+}
+
+
+/* 3. Reader Floating Dock Status, Back-to-Top, TOC Drawer, Chapter Summary & PDF Bar */
+:root:not([data-reader-orientation="vertical"]) .reader-status {
+  left: auto;
+  right: 20px;
+  bottom: 14px;
+  justify-content: flex-end;
+  filter: drop-shadow(0 2px 8px rgba(17, 19, 24, 0.08));
+}
+[data-theme="dark"]:not([data-reader-orientation="vertical"]) .reader-status {
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.45));
+}
+.reader-status > span:first-child {
+  padding-left: 12px;
+}
+.reader-status > span:last-child {
+  padding-right: 12px;
+}
+.reader-status > span {
+  background: color-mix(in oklch, var(--sheet) 88%, var(--panel));
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  padding-top: 4px;
+  padding-bottom: 4px;
+  border-top: 1px solid var(--hair-strong);
+  border-bottom: 1px solid var(--hair-strong);
+}
+.reader-status > span:first-child {
+  border-left: 1px solid var(--hair-strong);
+  border-top-left-radius: 999px;
+  border-bottom-left-radius: 999px;
+}
+.reader-status > span:last-child {
+  border-right: 1px solid var(--hair-strong);
+  border-top-right-radius: 999px;
+  border-bottom-right-radius: 999px;
+}
+
+.reader-back-top {
+  position: absolute;
+  right: 20px;
+  bottom: 48px;
+  z-index: 2;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--hair-strong);
+  background: color-mix(in oklch, var(--sheet) 90%, var(--panel));
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--muted);
+  cursor: pointer;
+  box-shadow: var(--shadow-card);
+  transition: transform .18s var(--ease-spring), color .14s var(--ease-out), border-color .14s var(--ease-out), box-shadow .18s var(--ease-out);
+  animation: cp-pop .18s var(--ease-out);
+}
+.reader-back-top:hover {
+  color: var(--accent-ink);
+  border-color: color-mix(in oklch, var(--accent) 50%, var(--hair-strong));
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-pop), var(--accent-glow);
+}
+.reader-back-top:active {
+  transform: scale(0.94);
+}
+[data-theme="dark"] .reader-back-top {
+  background: color-mix(in oklch, var(--panel-2) 88%, transparent);
+}
+
+.toc {
+  width: min(372px, 88vw);
+  border-top-right-radius: 18px;
+  border-bottom-right-radius: 18px;
+}
+[data-theme="dark"] .toc {
+  background: color-mix(in oklch, var(--panel) 94%, transparent);
+  box-shadow: 20px 0 56px rgba(0, 0, 0, 0.65);
+}
+.toc-tabs {
+  border-radius: 999px;
+  padding: 3px;
+}
+.toc-tabs button {
+  border-radius: 999px;
+  padding: 6px 8px;
+}
+[data-theme="dark"] .toc-tabs button.on {
+  background: var(--panel-2);
+  color: var(--accent-contrast);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--hair-strong);
+}
+.toc-search {
+  height: 32px;
+  border-radius: 999px;
+  padding: 0 12px;
+}
+.toc-item,
+.toc-hit {
+  border-radius: 9px;
+  transition: background .14s var(--ease-out), color .14s var(--ease-out), transform .12s var(--ease-out);
+}
+.toc-item.current {
+  position: relative;
+}
+.toc-item.current::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+}
+
+.chapter-summary {
+  border-radius: 16px;
+  padding: 18px 20px;
+  border-color: color-mix(in oklch, var(--accent) 24%, var(--hair-strong));
+  background: radial-gradient(circle at 96% 12%, color-mix(in oklch, var(--accent) 8%, transparent), transparent 55%),
+    color-mix(in oklch, var(--sheet) 85%, var(--panel));
+  box-shadow: var(--shadow-raise);
+}
+[data-theme="dark"] .chapter-summary {
+  background: radial-gradient(circle at 96% 12%, color-mix(in oklch, var(--accent) 14%, transparent), transparent 55%),
+    color-mix(in oklch, var(--panel-2) 88%, var(--sheet));
+}
+
+.rp-tabs {
+  border-radius: 999px;
+  padding: 3px;
+  border: 1px solid var(--hair);
+}
+.rp-tabs button {
+  border-radius: 999px;
+  font-weight: 500;
+}
+.rp-tabs button.on {
+  background: var(--sheet);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(17, 19, 24, 0.09), 0 0 0 1px var(--hair);
+}
+[data-theme="dark"] .rp-tabs button.on {
+  background: var(--panel-2);
+  color: var(--accent-contrast);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5), 0 0 0 1px var(--hair-strong);
+}
+.rp .s-select {
+  border-radius: 9px;
+}
+.rp .rs-step {
+  border-radius: 999px;
+}
+.rp-reset.modified {
+  color: var(--accent-ink);
+  background: color-mix(in oklch, var(--accent) 10%, transparent);
+  font-weight: 550;
+}
+.rp-reset.modified:hover {
+  background: color-mix(in oklch, var(--accent) 18%, transparent);
+  color: var(--accent-ink);
+}
+.tr-pop-modes,
+.tr-pop-seg {
+  border-radius: 999px;
+  padding: 3px;
+  border: 1px solid var(--hair);
+}
+.tr-pop-modes button,
+.tr-pop-seg button {
+  border-radius: 999px;
+}
+[data-theme="dark"] .tr-pop-modes button.on,
+[data-theme="dark"] .tr-pop-seg button.on {
+  background: var(--panel-2);
+  color: var(--accent-contrast);
+}
+
+
+/* PDF Floating Frosted Control Bar */
+.pdf-bar {
+  margin: 0 auto 14px;
+  width: fit-content;
+  max-width: calc(100% - 32px);
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--hair-strong);
+  background: color-mix(in oklch, var(--sheet) 90%, var(--panel));
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--shadow-pop);
+}
+[data-theme="dark"] .pdf-bar {
+  background: color-mix(in oklch, var(--panel-2) 90%, transparent);
+}
+.pdf-fit {
+  border-radius: 999px;
+  padding: 4px 11px;
+  transition: color .14s var(--ease-out), border-color .14s var(--ease-out), background .14s var(--ease-out);
+}
+.pdf-jump-input {
+  border-radius: 8px;
+}
+.pdf-page {
+  border-radius: 4px;
+  box-shadow: var(--shadow-card);
+}
+
+/* Chapter End Navigation Cards */
+.chapter-nav-card {
+  border-radius: 14px;
+  padding: 14px 18px;
+  transition: transform .18s var(--ease-out), border-color .16s var(--ease-out), box-shadow .18s var(--ease-out), background .16s var(--ease-out);
+}
+.chapter-nav-card:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-card);
+}
+.chapter-nav-chevron {
+  transition: transform .18s var(--ease-spring);
+}
+.chapter-nav-card.next:hover:not(:disabled) .chapter-nav-chevron.next {
+  transform: translateX(3px);
+}
+.chapter-nav-card.prev:hover:not(:disabled) .chapter-nav-chevron.prev {
+  transform: rotate(180deg) translateX(3px);
+}
+
+/* Editorial prose framing — blockquotes, code blocks, images */
+.article-body blockquote {
+  border-left: 3px solid color-mix(in oklch, var(--accent) 65%, var(--hair-strong));
+  background: color-mix(in oklch, var(--panel) 55%, transparent);
+  padding: 10px 16px;
+  border-radius: 0 10px 10px 0;
+  margin-block: 1.3em;
+}
+.article-body pre {
+  border-radius: 10px;
+  border: 1px solid var(--hair);
+  background: color-mix(in oklch, var(--panel) 80%, var(--sheet));
+  padding: 12px 16px;
+}
+.article-body :not(pre) > code {
+  border-radius: 5px;
+  border: 1px solid var(--hair);
+  padding: 1px 5px;
+}
+.article-body img:not(.img-ornament) {
+  border-radius: 10px;
+  box-shadow: 0 4px 18px -4px rgba(17, 19, 24, 0.14);
+  cursor: zoom-in;
+  transition: transform .2s var(--ease-out), box-shadow .2s var(--ease-out);
+}
+[data-theme="dark"] .article-body img:not(.img-ornament) {
+  box-shadow: 0 8px 28px -6px rgba(0, 0, 0, 0.55);
+}
+
+
+/* ==========================================================================
+   SCROLLTIDE PHASE 2 & 3 — Look-Inside TOC, Reader Pills & Bento Highlights
+   ========================================================================== */
+
+/* 6. Look-Inside TOC Drawer (/ebook#look-inside aesthetic) */
+.toc-head-title-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.toc-eyebrow {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+}
+.toc-locate-btn {
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--hair);
+  background: var(--panel);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color .12s, color .12s, background .12s;
+}
+.toc-locate-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+.toc-search-clear {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background .12s, color .12s;
+}
+.toc-search-clear:hover {
+  background: var(--selected);
+  color: var(--ink);
+}
+.toc-item-num {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-2);
+  flex-shrink: 0;
+  min-width: 20px;
+}
+.toc-item.current .toc-item-num {
+  color: var(--accent-ink);
+}
+.toc-item .toc-item-title {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.toc-item-leader {
+  flex: 1;
+  display: block;
+  min-width: 12px;
+  height: 2px;
+  align-self: center;
+  background-image: radial-gradient(
+    circle,
+    color-mix(in oklch, var(--ink) 28%, transparent) 0.85px,
+    transparent 1px
+  );
+  background-size: 5px 2px;
+  background-repeat: repeat-x;
+  background-position: left center;
+}
+.toc-item-time {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 7. Reader Chrome Floating Pill Cluster, SELENE Inked Trajectory & Chapter Head */
+.reader-v2 .tb-cluster {
+  padding: 2px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--hair);
+  background: color-mix(in oklch, var(--panel) 84%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-raise);
+}
+[data-theme="dark"] .reader-v2 .tb-cluster {
+  background: color-mix(in oklch, var(--panel-2) 86%, transparent);
+  border-color: var(--hair-strong);
+}
+.reader-v2 .tb-cluster-end {
+  margin-right: 6px;
+}
+.reader-progress-fill {
+  background: linear-gradient(90deg, var(--accent-2), var(--accent));
+  box-shadow: 0 0 8px color-mix(in oklch, var(--accent) 55%, transparent);
+}
+.reader-v2 .article-title {
+  letter-spacing: -0.025em;
+  line-height: 1.18;
+}
+.article-head-rule {
+  width: 42px;
+  height: 1px;
+  margin: 16px auto 6px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklch, var(--accent) 48%, var(--hair-strong)),
+    transparent
+  );
+}
+
+
+/* Round 8–10: Reader Popovers, Settings Studio, Modals & ContextMenu */
+.rp,
+.tr-pop {
+  border-radius: 16px;
+  backdrop-filter: blur(20px) saturate(1.18);
+  -webkit-backdrop-filter: blur(20px) saturate(1.18);
+  background: color-mix(in oklch, var(--sheet) 92%, var(--panel));
+  border: 1px solid var(--hair-strong);
+  box-shadow: var(--shadow-pop);
+}
+[data-theme="dark"] .rp,
+[data-theme="dark"] .tr-pop {
+  background: color-mix(in oklch, var(--panel) 94%, transparent);
+  box-shadow: var(--shadow-modal);
+}
+
+/* R1-R5: TocPane Hits Stepper, Note Copy, Chapter Completion Card & PDF Progress Hairline */
+.toc-hits-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--hair);
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.toc-hits-count {
+  font-variant-numeric: tabular-nums;
+}
+.toc-hits-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.toc-hits-btn {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  border: 1px solid var(--hair);
+  background: var(--sheet);
+  color: var(--ink-2);
+  cursor: pointer;
+  padding: 0;
+  transition: background .12s ease, color .12s ease, border-color .12s ease;
+}
+.toc-hits-btn:hover {
+  background: var(--hover);
+  border-color: var(--hair-strong);
+  color: var(--ink);
+}
+.toc-note-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+.toc-note-copy {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0;
+  opacity: 0;
+  flex-shrink: 0;
+  transition: opacity .14s ease, background .12s ease, color .12s ease;
+}
+.toc-note:hover .toc-note-copy,
+.toc-note:focus-within .toc-note-copy {
+  opacity: 1;
+}
+.toc-note-copy:hover {
+  background: var(--hover);
+  border-color: var(--hair);
+  color: var(--ink);
+}
+
+.reader-status-book {
+  opacity: 0.78;
+}
+
+.chapter-finish-banner {
+  margin: 28px 0 12px;
+  padding: 16px 20px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in oklch, var(--accent) 28%, var(--hair));
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--accent-soft) 65%, var(--sheet)),
+    var(--panel)
+  );
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.chapter-finish-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.chapter-finish-eyebrow {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-ink);
+}
+.chapter-finish-title {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chapter-finish-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--accent-glow);
+  transition: filter .14s ease, transform .14s ease;
+}
+.chapter-finish-cta:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.pdf-bar {
+  overflow: hidden;
+}
+.pdf-bar-progress {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: color-mix(in oklch, var(--hair-strong) 65%, transparent);
+  pointer-events: none;
+}
+.pdf-bar-progress-fill {
+  height: 100%;
+  width: 100%;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform .2s var(--ease-out);
+}
+.pdf-ai-btn {
+  color: var(--accent-ink);
+}
+.pdf-ai-btn:hover {
+  background: var(--accent-soft);
+}
+
+/* 50-Round Reader Polish (R1–R10) */
+.chapter-summary-meta {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--hair);
+}
+.chapter-summary-ask-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in oklch, var(--accent) 26%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background .12s ease, border-color .12s ease;
+}
+.chapter-summary-ask-btn:hover {
+  background: color-mix(in oklch, var(--accent) 18%, transparent);
+  border-color: color-mix(in oklch, var(--accent) 44%, transparent);
+}
+.tb-progress-chip {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.82;
+}
+.tb-more-menu button > span {
+  flex: 1;
+}
+.tb-menu-kbd {
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--panel);
+  border: 1px solid var(--hair);
+  color: var(--muted);
+}
+.rp-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.rp-metrics-pill {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--hair);
+  font-variant-numeric: tabular-nums;
+}
+.pdf-text-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--hair);
+}
+.pdf-text-page-badge {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-right: auto;
+}
+.pdf-text-act-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--hair);
+  background: var(--panel);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease, border-color .12s ease;
+}
+.pdf-text-act-btn:hover {
+  color: var(--ink);
+  border-color: var(--hair-strong);
+  background: var(--hover);
+}
+.pdf-text-act-btn.accent {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-color: color-mix(in oklch, var(--accent) 26%, transparent);
+}
+.pdf-text-act-btn.accent:hover {
+  background: color-mix(in oklch, var(--accent) 18%, transparent);
+}
+
+
+/* ===== Round 1 Studio Polish: Reader Scroll Targets, TocPane Hits & Dark Depth ===== */
+.article-body h1,
+.article-body h2,
+.article-body h3,
+.article-body h4,
+.article-body h5,
+.article-body h6,
+.article-body mark,
+.hl-flash {
+  scroll-margin-top: 72px;
+}
+.toc-title {
+  text-wrap: balance;
+}
+.toc-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 34px;
+}
+.toc-hits-count,
+.toc-filter-count,
+.toc-tab-count {
+  font-variant-numeric: tabular-nums;
+}
+.toc-hit.current {
+  background: var(--accent-soft);
+  box-shadow: inset 2.5px 0 0 var(--accent);
+}
+.toc-locate-btn:focus-visible,
+.toc-hits-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+[data-theme="dark"] .toc {
+  box-shadow: var(--shadow-pop), inset 0 1px 0 color-mix(in oklch, #fff 10%, transparent);
+}
+[data-theme="dark"] .toc-empty {
+  color: color-mix(in oklch, var(--ink-2) 78%, var(--muted));
+}

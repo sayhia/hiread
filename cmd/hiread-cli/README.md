@@ -31,6 +31,15 @@ tags                        All tags
 default is the desktop app's own (`~/Library/Application Support/Hiread` on
 macOS).
 
+## Exit codes
+
+- `0` — command completed; JSON is written to stdout.
+- `1` — runtime failure (database, I/O, or backend error); details go to stderr.
+- `2` — invalid usage (unknown command, missing argument, or malformed flag).
+
+Batch `import` reports per-file failures inside its JSON result; processing the
+batch itself still exits `0`.
+
 Search understands CJK: the index separates Han characters, so a two-character
 query finds passages a whole-word tokenizer would miss, and snippets come back
 with the book's original spacing.

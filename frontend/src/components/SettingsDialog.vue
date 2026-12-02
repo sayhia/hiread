@@ -10,10 +10,12 @@
 //   • The app version is read best-effort from a backend setting, "Launch at
 //     login" is a persisted flag, and the About update check reports up-to-date.
 
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useFocusTrap } from "../composables/useFocusTrap";
+import { useEscapeKey } from "../composables/useEscapeKey";
 import { modCombo } from "../lib/platform";
+import { safeGet, safeSet } from "../lib/storage";
 import Icon, { type IconName } from "./Icon.vue";
 import { useAppVersion } from "./settings/useAppVersion";
 import GeneralSection from "./settings/GeneralSection.vue";
@@ -52,27 +54,18 @@ function loadSection(): string {
   if (props.initialSection && SECTION_IDS.includes(props.initialSection)) {
     return props.initialSection;
   }
-  try {
-    const raw = localStorage.getItem("settings.section");
-    if (raw && SECTION_IDS.includes(raw)) return raw;
-  } catch {
-    /* private mode */
-  }
+  const raw = safeGet("settings.section");
+  if (raw && SECTION_IDS.includes(raw)) return raw;
   return "general";
 }
 const section = ref(loadSection());
-watch(section, (id) => {
-  try {
-    localStorage.setItem("settings.section", id);
-  } catch {
-    /* private mode */
-  }
-});
+watch(section, (id) => safeSet("settings.section", id));
 const windowRef = ref<HTMLDivElement | null>(null);
 const version = useAppVersion();
 useFocusTrap(windowRef, true, { autoFocus: false });
 
 const cur = computed(() => SECTIONS.find((s) => s.id === section.value)!);
+const curIndex = computed(() => String(SECTION_IDS.indexOf(section.value) + 1).padStart(2, "0"));
 
 const subs = computed<Record<string, string>>(() => ({
   general: t("settings.sub.general"),
@@ -84,25 +77,48 @@ const subs = computed<Record<string, string>>(() => ({
   about: t("settings.sub.about"),
 }));
 
+const navQuery = ref("");
+const visibleSections = computed(() => {
+  const q = navQuery.value.trim().toLowerCase();
+  if (!q) return SECTIONS;
+  return SECTIONS.filter(
+    (s) =>
+      t(s.labelKey).toLowerCase().includes(q) ||
+      (subs.value[s.id] ?? "").toLowerCase().includes(q) ||
+      s.id.includes(q),
+  );
+});
+watch(visibleSections, (list) => {
+  if (list.length > 0 && !list.some((s) => s.id === section.value)) {
+    section.value = list[0].id;
+  }
+});
+
 // Escape closes the dialog regardless of which control holds focus. Captured so
 // it pre-empts background handlers (App.vue's global key map skips Settings).
-function onKey(e: KeyboardEvent): void {
-  if (e.key !== "Escape") return;
-  // A nested prompt / confirm owns Escape first.
-  // Only a nested confirm/prompt inside Settings owns Esc. A sibling
-  // overlay (AI, book details) also uses .modal-backdrop — skipping those
-  // left Settings up and closed the chat underneath.
-  if (document.querySelector(".prompt-dialog, [role='alertdialog']")) return;
-  e.stopPropagation();
-  emit("close");
-}
+// A nested prompt / confirm owns Escape first.
+useEscapeKey(
+  () => emit("close"),
+  () => !document.querySelector(".prompt-dialog, [role='alertdialog']"),
+);
 onMounted(() => {
-  window.addEventListener("keydown", onKey, true);
   void nextTick(() => {
     windowRef.value?.querySelector<HTMLElement>(".settings-nav-item.active")?.focus();
   });
 });
-onUnmounted(() => window.removeEventListener("keydown", onKey, true));
+
+function onWindowKey(e: KeyboardEvent) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const target = e.target as HTMLElement | null;
+  if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
+    return;
+  }
+  const n = Number(e.key);
+  if (Number.isInteger(n) && n >= 1 && n <= SECTION_IDS.length) {
+    e.preventDefault();
+    section.value = SECTION_IDS[n - 1];
+  }
+}
 
 function onNavKey(e: KeyboardEvent) {
   const i = SECTION_IDS.indexOf(section.value);
@@ -136,14 +152,34 @@ function onNavKey(e: KeyboardEvent) {
         aria-modal="true"
         :aria-label="t('settings.title')"
         @click.stop
+        @keydown="onWindowKey"
       >
         <div class="settings-sidebar" role="tablist" :aria-label="t('settings.title')" @keydown="onNavKey">
           <div class="settings-sidebar-title">
             {{ t("settings.title") }}
             <span class="badge">{{ modCombo(",") }}</span>
           </div>
+          <div class="settings-nav-search">
+            <Icon name="search" :size="12" />
+            <input
+              v-model="navQuery"
+              type="search"
+              :placeholder="t('sidebar.search')"
+              :aria-label="t('sidebar.search')"
+              @keydown.escape.stop.prevent="navQuery ? (navQuery = '') : emit('close')"
+            />
+            <button
+              v-if="navQuery"
+              type="button"
+              class="settings-nav-search-clear"
+              :aria-label="t('library.clearSearch')"
+              @click="navQuery = ''"
+            >
+              <Icon name="x" :size="10" />
+            </button>
+          </div>
           <button
-            v-for="s in SECTIONS"
+            v-for="s in visibleSections"
             :key="s.id"
             type="button"
             role="tab"
@@ -158,16 +194,24 @@ function onNavKey(e: KeyboardEvent) {
             </span>
             {{ t(s.labelKey) }}
           </button>
+          <div v-if="visibleSections.length === 0" class="settings-nav-empty">
+            <span>{{ t("commandPalette.noResults") }}</span>
+            <button type="button" class="settings-nav-reset" @click="navQuery = ''">
+              {{ t("library.clearSearch") }}
+            </button>
+          </div>
           <div class="settings-nav-spacer" />
-          <div class="settings-version">Hiread<template v-if="version"> {{ version }}</template></div>
+          <div class="settings-version">{{ version ? `Hiread · ${version}` : "Hiread" }}</div>
         </div>
 
         <div class="settings-content">
           <div class="settings-header">
+            <span class="settings-section-index" aria-hidden="true">{{ curIndex }}</span>
             <h2>{{ t(cur.labelKey) }}</h2>
             <span class="sub">{{ subs[section] }}</span>
           </div>
           <button
+            type="button"
             class="settings-close"
             @click="emit('close')"
             :title="t('settings.closeTitle')"

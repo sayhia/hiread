@@ -8,6 +8,8 @@
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useFocusTrap } from "../composables/useFocusTrap";
+import { useEscapeKey } from "../composables/useEscapeKey";
+import Icon from "./Icon.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -38,21 +40,14 @@ const cancelRef = ref<HTMLButtonElement>();
 let trigger: HTMLElement | null = null;
 
 // Escape must close regardless of which control holds focus.
-const onKey = (e: KeyboardEvent) => {
-  if (e.key === "Escape") {
-    e.stopPropagation();
-    emit("cancel");
-  }
-};
+useEscapeKey(() => emit("cancel"));
 
 onMounted(() => {
   trigger = document.activeElement as HTMLElement | null;
   cancelRef.value?.focus();
-  window.addEventListener("keydown", onKey, true);
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener("keydown", onKey, true);
   trigger?.focus?.();
 });
 
@@ -63,7 +58,7 @@ const confirm = () => {
 
 <template>
   <Teleport to="body">
-    <div class="modal-backdrop" @click="emit('cancel')">
+    <div class="modal-backdrop confirm-dialog" @click="emit('cancel')">
       <div
         class="modal"
         ref="dialogRef"
@@ -73,15 +68,22 @@ const confirm = () => {
         aria-describedby="confirm-dialog-message"
         @click.stop
       >
-        <h2 id="confirm-dialog-title">{{ title }}</h2>
+        <div class="confirm-dialog-head">
+          <span class="confirm-dialog-ico" :class="{ danger }" aria-hidden="true">
+            <Icon :name="danger ? 'alert' : 'sparkle'" :size="15" />
+          </span>
+          <h2 id="confirm-dialog-title">{{ title }}</h2>
+        </div>
         <p id="confirm-dialog-message" class="modal-hint">
           {{ message }}
         </p>
         <div class="modal-actions">
-          <button class="s-btn" ref="cancelRef" @click="emit('cancel')">
+          <button type="button" class="s-btn" ref="cancelRef" aria-keyshortcuts="Escape" @click="emit('cancel')">
             {{ t("common.cancel") }}
+            <kbd class="modal-kbd">Esc</kbd>
           </button>
           <button
+            type="button"
             class="s-btn primary"
             :class="{ danger }"
             @click="confirm"

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -596,10 +597,58 @@ func TestPalmDocUnpack(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := string(palmDocUnpack(tc.in)); got != tc.want {
+			if got := string(palmDocUnpack(tc.in, int(maxMOBITotalBytes))); got != tc.want {
 				t.Errorf("palmDocUnpack = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestPalmDocUnpackHonorsOutputLimit(t *testing.T) {
+	// Each two-byte back-reference appends up to 10 bytes, so a short input can
+	// amplify well past the caller's budget. The decompressor must stop there.
+	in := []byte{'a', 'b'}
+	for i := 0; i < 32; i++ {
+		in = append(in, 0x80|(2<<3>>8), byte((2<<3)&0xff))
+	}
+	if got := palmDocUnpack(in, 16); len(got) > 16+10 {
+		t.Fatalf("decompressor ignored output limit: len=%d", len(got))
+	}
+}
+
+func TestMOBIRawMLRejectsDecompressionOverflow(t *testing.T) {
+	data := buildMOBI(t, "<html><body><p>Call me Ishmael.</p></body></html>", false)
+	db, err := parsePalmDB(data)
+	if err != nil {
+		t.Fatalf("parsePalmDB: %v", err)
+	}
+	head, err := db.readHeaders()
+	if err != nil {
+		t.Fatalf("readHeaders: %v", err)
+	}
+	if _, err := db.rawMLWithLimit(head, 8); !errors.Is(err, errMOBITotalBytes) {
+		t.Fatalf("expected total budget error, got %v", err)
+	}
+	if _, err := db.rawMLWithLimit(head, int(maxMOBITotalBytes)); err != nil {
+		t.Fatalf("unexpected error within budget: %v", err)
+	}
+}
+
+func TestParseMOBIIgnoresOversizedTextLength(t *testing.T) {
+	data := buildMOBI(t, "<html><body><p>Call me Ishmael.</p></body></html>", false)
+	db, err := parsePalmDB(data)
+	if err != nil {
+		t.Fatalf("parsePalmDB: %v", err)
+	}
+	// textLength sits in record 0's PalmDOC header (offset 4). A hostile file
+	// may claim ~4 GiB of markup; it must never drive an allocation.
+	binary.BigEndian.PutUint32(db.record(0)[4:], 0xffffffff)
+	b, err := Parse("liar.mobi", data)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(b.Chapters) == 0 || !strings.Contains(b.Chapters[0].Text, "Call me Ishmael") {
+		t.Fatalf("markup lost while ignoring bogus textLength: %+v", b.Chapters)
 	}
 }
 
@@ -894,5 +943,79 @@ func TestAnchorNeverSplitsACharacter(t *testing.T) {
 		if !strings.Contains(stripped, prose) {
 			t.Fatalf("off=%d: the text was altered:\n%s", off, stripped)
 		}
+	}
+}
+
+func TestEPUBArchiveReadWithLimitRejectsOversizedEntry(t *testing.T) {
+	rawZip := buildEPUB(t, map[string][]byte{
+		"OEBPS/big.xhtml": bytes.Repeat([]byte("A"), 256),
+	})
+	zr, err := zip.NewReader(bytes.NewReader(rawZip), int64(len(rawZip)))
+	if err != nil {
+		t.Fatalf("zip.NewReader: %v", err)
+	}
+	files := make(map[string]*zip.File, len(zr.File))
+	for _, f := range zr.File {
+		files[f.Name] = f
+	}
+	archive := newEPUBArchiveWithLimit(files, 512)
+	if got, err := archive.readWithLimit("OEBPS/big.xhtml", 256); err != nil || len(got) != 256 {
+		t.Fatalf("readWithLimit at exact limit: len=%d err=%v", len(got), err)
+	}
+	if _, err := archive.readWithLimit("OEBPS/big.xhtml", 100); err == nil || !strings.Contains(err.Error(), "exceeds 100 byte limit") {
+		t.Fatalf("expected oversized entry error, got %v", err)
+	}
+}
+
+func TestEPUBArchiveTotalBudgetRejectsMultiEntryOverflow(t *testing.T) {
+	rawZip := buildEPUB(t, map[string][]byte{
+		"OEBPS/first.xhtml":  bytes.Repeat([]byte("A"), 256),
+		"OEBPS/second.xhtml": bytes.Repeat([]byte("B"), 128),
+	})
+	zr, err := zip.NewReader(bytes.NewReader(rawZip), int64(len(rawZip)))
+	if err != nil {
+		t.Fatalf("zip.NewReader: %v", err)
+	}
+	files := make(map[string]*zip.File, len(zr.File))
+	for _, f := range zr.File {
+		files[f.Name] = f
+	}
+
+	archive := newEPUBArchiveWithLimit(files, 256)
+	if got, err := archive.read("OEBPS/first.xhtml"); err != nil || len(got) != 256 {
+		t.Fatalf("first entry at exact total limit: len=%d err=%v", len(got), err)
+	}
+	if _, err := archive.read("OEBPS/second.xhtml"); !errors.Is(err, errEPUBTotalBytes) {
+		t.Fatalf("expected total budget error, got %v", err)
+	}
+}
+
+func TestEPUBArchiveTotalBudgetCountsRejectedEntryBytes(t *testing.T) {
+	rawZip := buildEPUB(t, map[string][]byte{
+		"OEBPS/big.xhtml": bytes.Repeat([]byte("A"), 256),
+	})
+	zr, err := zip.NewReader(bytes.NewReader(rawZip), int64(len(rawZip)))
+	if err != nil {
+		t.Fatalf("zip.NewReader: %v", err)
+	}
+	files := make(map[string]*zip.File, len(zr.File))
+	for _, f := range zr.File {
+		files[f.Name] = f
+	}
+
+	archive := newEPUBArchiveWithLimit(files, 250)
+	for i := 0; i < 2; i++ {
+		if _, err := archive.readWithLimit("OEBPS/big.xhtml", 100); err == nil || !strings.Contains(err.Error(), "exceeds 100 byte limit") {
+			t.Fatalf("attempt %d: expected entry limit error, got %v", i, err)
+		}
+	}
+	if _, err := archive.readWithLimit("OEBPS/big.xhtml", 100); !errors.Is(err, errEPUBTotalBytes) {
+		t.Fatalf("expected rejected reads to exhaust total budget, got %v", err)
+	}
+}
+
+func TestParseEPUBPropagatesTotalBudgetError(t *testing.T) {
+	if _, err := parseEPUBWithLimit(sampleEPUB(t), 1); !errors.Is(err, errEPUBTotalBytes) {
+		t.Fatalf("expected import to abort on total budget exhaustion, got %v", err)
 	}
 }

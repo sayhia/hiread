@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -18,6 +19,20 @@ const UserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/5
 // AcceptLanguage matches what a real browser sends. Some endpoints reject a
 // request carrying no Accept-Language at all.
 const AcceptLanguage = "en-US,en;q=0.9"
+
+// isValidProxyURL checks that a user-configured proxy URL has a supported
+// scheme and a non-empty host so malformed values don't silently break traffic.
+func isValidProxyURL(u *url.URL) bool {
+	if u == nil || strings.TrimSpace(u.Host) == "" {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https", "socks5", "socks5h":
+		return true
+	default:
+		return false
+	}
+}
 
 // BuildClient builds an HTTP client (connection pooling, gzip, redirects).
 // timeoutSecs bounds the whole request (clamped to [5,300]). proxy is "system"
@@ -43,14 +58,17 @@ func BuildClient(timeoutSecs int64, proxy string) *http.Client {
 		IdleConnTimeout:     90 * time.Second,
 		ForceAttemptHTTP2:   true,
 	}
-	switch proxy {
+	trimmedProxy := strings.TrimSpace(proxy)
+	switch trimmedProxy {
 	case "system", "":
 		tr.Proxy = http.ProxyFromEnvironment
 	case "none":
 		tr.Proxy = nil
 	default:
-		if u, err := url.Parse(proxy); err == nil {
+		if u, err := url.Parse(trimmedProxy); err == nil && isValidProxyURL(u) {
 			tr.Proxy = http.ProxyURL(u)
+		} else {
+			tr.Proxy = http.ProxyFromEnvironment
 		}
 	}
 	return &http.Client{
@@ -60,16 +78,23 @@ func BuildClient(timeoutSecs int64, proxy string) *http.Client {
 }
 
 // uaTransport adds hiread's User-Agent and a default Accept-Language to every
-// request that lacks one. Accept-Encoding is intentionally untouched so
+// request that lacks one without mutating the caller's *http.Request (per the
+// http.RoundTripper contract). Accept-Encoding is intentionally untouched so
 // net/http handles gzip transparently.
 type uaTransport struct{ base http.RoundTripper }
 
 func (t *uaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.Header.Get("User-Agent") == "" {
-		req.Header.Set("User-Agent", UserAgent)
-	}
-	if req.Header.Get("Accept-Language") == "" {
-		req.Header.Set("Accept-Language", AcceptLanguage)
+	needUA := req.Header.Get("User-Agent") == ""
+	needLang := req.Header.Get("Accept-Language") == ""
+	if needUA || needLang {
+		clone := req.Clone(req.Context())
+		if needUA {
+			clone.Header.Set("User-Agent", UserAgent)
+		}
+		if needLang {
+			clone.Header.Set("Accept-Language", AcceptLanguage)
+		}
+		req = clone
 	}
 	return t.base.RoundTrip(req)
 }

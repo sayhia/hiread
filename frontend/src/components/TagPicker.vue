@@ -27,6 +27,7 @@ const { t } = useI18n();
 const qc = useQueryClient();
 const ref_ = ref<HTMLDivElement>();
 const draft = ref("");
+const filterText = ref("");
 
 const tags = useQuery({ queryKey: ["tags"], queryFn: api.listTags, staleTime: 30_000 });
 const book = useQuery({
@@ -34,10 +35,18 @@ const book = useQuery({
   queryFn: () => api.getBook(props.bookId),
   staleTime: 30_000,
 });
-// `tags.data` is a Ref (vue-query maps every result field to a Ref); read it
-// through a computed so the list stays reactive and the template never has to
-// reach through `.value`.
 const tagList = computed(() => tags.data.value ?? []);
+const filteredTags = computed(() => {
+  const q = filterText.value.trim().toLowerCase();
+  if (!q) return tagList.value;
+  return tagList.value.filter((tg) => tg.name.toLowerCase().includes(q));
+});
+const canQuickCreateFromFilter = computed(() => {
+  const q = filterText.value.trim();
+  if (!q) return false;
+  const lower = q.toLowerCase();
+  return !tagList.value.some((tg) => tg.name.toLowerCase() === lower);
+});
 const attachedSet = computed(() => {
   const live = book.data.value?.tags?.map((tg) => tg.id);
   return new Set(live ?? props.attached);
@@ -55,7 +64,7 @@ let trigger: HTMLElement | null = null;
 // it to the trigger on close.
 onMounted(() => {
   trigger = document.activeElement as HTMLElement | null;
-  ref_.value?.querySelector<HTMLElement>('[role="button"], input')?.focus();
+  ref_.value?.querySelector<HTMLElement>(".tag-picker-row, input")?.focus();
 });
 onBeforeUnmount(() => trigger?.focus?.());
 
@@ -71,13 +80,25 @@ const toggle = (tagId: number, on: boolean) =>
     .then(sync)
     .catch((e) => reportError(e));
 
-const createAndAttach = async () => {
-  const name = draft.value.trim();
+const clearAll = async () => {
+  const ids = [...attachedSet.value];
+  if (!ids.length) return;
+  try {
+    await Promise.all(ids.map((id) => api.setBookTag(props.bookId, id, false)));
+    sync();
+  } catch (e) {
+    reportError(e);
+  }
+};
+
+const createAndAttach = async (explicitName?: string) => {
+  const name = (explicitName ?? draft.value).trim();
   if (!name) return;
   try {
     const id = await api.createTag(name);
     await api.setBookTag(props.bookId, id, true);
-    draft.value = "";
+    if (explicitName != null) filterText.value = "";
+    else draft.value = "";
     sync();
   } catch (e) {
     reportError(e);
@@ -97,36 +118,63 @@ const isOn = (tag: Tag) => attachedSet.value.has(tag.id);
 const onDraftKeydown = (e: KeyboardEvent) => {
   if (e.key === "Enter" && !e.isComposing) createAndAttach();
 };
-
-const onRowKeydown = (e: KeyboardEvent, tag: Tag) => {
-  if (e.key === "Enter" || e.key === " ") {
-    e.preventDefault();
-    toggle(tag.id, !isOn(tag));
-  }
-};
 </script>
 
 <template>
   <Teleport to="body">
   <div class="tag-picker" ref="ref_" :style="{ left: left + 'px', top: top + 'px' }">
-    <div class="tag-picker-head">{{ t("tagPicker.title") }}</div>
+    <div class="tag-picker-head">
+      <span>{{ t("tagPicker.title") }}</span>
+      <span class="tag-picker-head-right">
+        <span v-if="attachedSet.size > 0" class="tag-picker-badge">{{ attachedSet.size }}</span>
+        <button
+          v-if="attachedSet.size > 0"
+          type="button"
+          class="tag-picker-clear"
+          @click="clearAll"
+        >
+          {{ t("tagPicker.clearAll") }}
+        </button>
+      </span>
+    </div>
+    <div v-if="tagList.length >= 4 || filterText" class="tag-picker-search">
+      <Icon name="search" :size="11" />
+      <input
+        v-model="filterText"
+        type="search"
+        :placeholder="t('tagPicker.filterPlaceholder')"
+        :aria-label="t('tagPicker.filterPlaceholder')"
+        @keydown.escape.stop.prevent="filterText ? (filterText = '') : onClose()"
+      />
+    </div>
     <div class="tag-picker-list">
-      <div
-        v-for="tag in tagList"
+      <button
+        v-for="tag in filteredTags"
         :key="tag.id"
+        type="button"
         :class="['tag-picker-row', isOn(tag) ? 'on' : '']"
-        role="button"
-        :tabindex="0"
         :aria-pressed="isOn(tag)"
         @click="toggle(tag.id, !isOn(tag))"
-        @keydown="onRowKeydown($event, tag)"
       >
         <span class="tag-dot" :style="{ background: tagColor(tag.color) }" />
         <span class="tag-picker-name">{{ tag.name }}</span>
+        <span v-if="tag.bookCount" class="tag-picker-count">{{ tag.bookCount }}</span>
         <Icon v-if="isOn(tag)" name="check" :size="13" />
-      </div>
+      </button>
+      <button
+        v-if="canQuickCreateFromFilter"
+        type="button"
+        class="tag-picker-quick-create"
+        @click="createAndAttach(filterText)"
+      >
+        <Icon name="plus" :size="12" />
+        <span>{{ filterText.trim() }}</span>
+      </button>
       <div v-if="tagList.length === 0" class="tag-picker-empty">
         {{ t("tagPicker.empty") }}
+      </div>
+      <div v-else-if="filteredTags.length === 0 && !canQuickCreateFromFilter" class="tag-picker-empty">
+        {{ t("library.noMatches") }}
       </div>
     </div>
     <div class="tag-picker-create">
@@ -136,7 +184,13 @@ const onRowKeydown = (e: KeyboardEvent, tag: Tag) => {
         :placeholder="t('tagPicker.createPlaceholder')"
         :aria-label="t('tagPicker.createPlaceholder')"
       />
-      <button @click="createAndAttach" :disabled="!draft.trim()">
+      <button
+        type="button"
+        @click="createAndAttach()"
+        :disabled="!draft.trim()"
+        :aria-label="t('library.addTags')"
+        :title="t('library.addTags')"
+      >
         <Icon name="plus" :size="13" />
       </button>
     </div>

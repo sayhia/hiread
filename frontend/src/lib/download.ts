@@ -11,6 +11,16 @@
 //      right after `a.click()` can free the blob before the download has been
 //      dispatched, yielding an empty or failed file. Defer the revoke.
 
+/** Sanitize a download filename by stripping path separators and control chars. */
+export function sanitizeFilename(filename: string, fallback = "download"): string {
+  const cleaned = filename
+    .replace(/[\u0000-\u001F\u007F]/g, "")
+    .replace(/[\\/:*?"<>|]/g, "_")
+    .replace(/^\.+/, "")
+    .trim();
+  return cleaned || fallback;
+}
+
 /** Download `content` as a file named `filename` with the given MIME type. */
 export function downloadFile(
   content: string,
@@ -28,7 +38,7 @@ export function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = filename;
+  a.download = sanitizeFilename(filename);
   a.style.display = "none";
   document.body.appendChild(a);
   a.click();
@@ -37,16 +47,4 @@ export function downloadBlob(blob: Blob, filename: string): void {
     a.remove();
     URL.revokeObjectURL(url);
   }, 0);
-}
-
-/** A sensible download filename for an image URL: its last path segment (query
- *  and fragment stripped), falling back to "image" when the URL has none. */
-export function imageFilename(url: string): string {
-  try {
-    const name = new URL(url).pathname.split("/").filter(Boolean).pop();
-    if (name) return decodeURIComponent(name);
-  } catch {
-    /* not a parseable URL — fall through to the default */
-  }
-  return "image";
 }

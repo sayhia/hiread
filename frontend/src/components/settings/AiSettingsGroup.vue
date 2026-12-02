@@ -5,7 +5,7 @@
 // opens, and to keep the next one warm. The AI provider config itself lives in
 // AiProvidersGroup. Fields persist on change; toasts go through the global store.
 
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useQueryClient } from "@tanstack/vue-query";
 import * as api from "../../api";
@@ -28,6 +28,8 @@ const engine = ref<TranslateEngine>("llm");
 const translateLang = ref("");
 // Translate each chapter on open, and prefetch the next one while reading.
 const autoTranslate = ref(false);
+
+const effectiveLang = computed(() => translateLang.value || String(locale.value));
 
 onMounted(() => {
   Promise.all([
@@ -73,7 +75,13 @@ function onAutoTranslateChange(v: boolean): void {
 
 <template>
   <div class="settings-group">
-    <h3 class="settings-group-title">{{ t("settings.advanced.translationTitle") }}</h3>
+    <div class="s-trans-head">
+      <h3 class="settings-group-title">{{ t("settings.advanced.translationTitle") }}</h3>
+      <span class="s-trans-summary">
+        {{ engine.toUpperCase() }} · {{ effectiveLang.toUpperCase() }}
+        <span v-if="autoTranslate" class="s-trans-auto-dot">AUTO</span>
+      </span>
+    </div>
     <SettingsRow
       :label="t('settings.advanced.translateEngine')"
       :desc="t('settings.advanced.translateEngineDesc')"

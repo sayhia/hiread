@@ -231,6 +231,89 @@ describe("HighlightLayer", () => {
   });
 });
 
+describe("HighlightLayer deferred-work cleanup", () => {
+  const storedHighlight: Highlight = {
+    id: 3,
+    bookId: 7,
+    chapterIndex: 2,
+    quote: "deliberately",
+    prefix: "wished to live ",
+    suffix: ".",
+    textOffset: 47,
+    color: "yellow",
+    note: "",
+    createdAt: "2026-08-05T00:00:00Z",
+  };
+
+  it("clears the focus-flash timer when unmounted", async () => {
+    listHighlights.mockResolvedValue([storedHighlight]);
+    const body = renderChapter();
+    const wrapper = await mountLayer(body);
+    await flushPromises();
+
+    const mark = body.querySelector("mark")!;
+    expect(mark).not.toBeNull();
+    const ui = useUi(wrapper.vm.$pinia);
+    ui.pendingHighlightId = storedHighlight.id;
+    await flushPromises();
+    expect(mark.classList.contains("hl-flash")).toBe(true);
+
+    const remove = vi.spyOn(mark.classList, "remove");
+    wrapper.unmount();
+    await new Promise((resolve) => setTimeout(resolve, 1550));
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("drops a queued mutation repaint when the layer unmounts", async () => {
+    listHighlights.mockResolvedValue([storedHighlight]);
+    const body = renderChapter();
+    const wrapper = await mountLayer(body);
+    await flushPromises();
+
+    const mark = body.querySelector("mark")!;
+    expect(mark).not.toBeNull();
+    mark.remove();
+    body.appendChild(document.createTextNode(" "));
+    // Let the MutationObserver queue its repaint, then unmount before that
+    // repaint microtask can touch the detached chapter.
+    await Promise.resolve();
+    wrapper.unmount();
+    await flushPromises();
+    expect(body.querySelector("mark")).toBeNull();
+  });
+
+  it("accepts the first selection after an immediate chapter switch", async () => {
+    const body = renderChapter();
+    const wrapper = await mountLayer(body);
+    const firstText = body.querySelector("p")!.firstChild as Text;
+    selectText(firstText, 10, 9);
+    body.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await settle();
+    expect(document.querySelector(".hl-popover")).not.toBeNull();
+    // The popover defers its Escape/outside-click subscription by one tick.
+    await settle();
+
+    vi.useFakeTimers();
+    try {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await wrapper.vm.$nextTick();
+      expect(document.querySelector(".hl-popover")).toBeNull();
+
+      const nextBody = renderChapter();
+      await wrapper.setProps({ bodyEl: nextBody });
+      const nextText = nextBody.querySelector("p")!.firstChild as Text;
+      selectText(nextText, 10, 9);
+      nextBody.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(0);
+      await wrapper.vm.$nextTick();
+      expect(document.querySelector(".hl-popover")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+    wrapper.unmount();
+  });
+});
+
 // `scrollIntoView` has no idea that a paged chapter only has positions a page
 // apart: `block` is the axis a horizontal scroller does not use, and `inline`
 // defaults to "nearest", which moves the least it can and lands between two

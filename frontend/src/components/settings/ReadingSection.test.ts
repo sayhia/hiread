@@ -209,4 +209,22 @@ describe("the speech-rate slider", () => {
     ]);
     wrapper.unmount();
   });
+
+  const persistedRates: [string | null, number][] = [
+    ["9", 200],
+    ["0.1", 50],
+    ["NaN", 100],
+    ["", 100],
+    [null, 100],
+  ];
+  for (const [raw, want] of persistedRates) {
+    it(`clamps persisted speech rate ${String(raw)} to ${want}%`, async () => {
+      vi.mocked(api.getSetting).mockImplementation(async (key: string) =>
+        key === "speech_rate" ? raw : null,
+      );
+      const { wrapper } = await mountReading();
+      expect(wrapper.getComponent(SettingsSlider).props("value")).toBe(want);
+      wrapper.unmount();
+    });
+  }
 });

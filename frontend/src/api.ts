@@ -69,10 +69,11 @@ function stream<T>(
 ): StreamHandle {
   const id = crypto.randomUUID();
   const buf = createReorderBuffer<T>(onEvent);
-  const off = Events.On(`${base}:${id}`, (ev: { data: unknown }) => {
+  const off = Events.On(`${base}:${id}`, (ev: { data?: unknown }) => {
     // Wails delivers the payload as `ev.data`; the backend wraps it as
     // `{ seq, data }` (events.Sequencer) so we can restore order.
-    const env: any = (ev && (ev as any).data) ?? ev;
+    const raw = ev && "data" in ev ? ev.data : ev;
+    const env = raw as { seq?: unknown; data?: unknown } | null | undefined;
     if (typeof env?.seq === "number") buf.push(env.seq, env.data as T);
     // A payload with no seq can only come from a non-sequenced emit on this
     // name; deliver it as-is rather than drop it.
@@ -370,7 +371,7 @@ export function addCustomFont(
   family: string,
   axis: string,
   onProgress: (p: FontProgress) => void,
-): Promise<void> {
+): StreamHandle {
   return stream<FontProgress>("font", onProgress, (sid) => FontService.AddCustomFont(url, family, axis, sid));
 }
 
@@ -383,6 +384,10 @@ export const clearLibrary = () => StorageService.ClearLibrary() as Promise<void>
 // ── app identity / update check ──
 export const appInfo = () => SystemService.AppInfo() as Promise<AppInfo>;
 export const checkForUpdate = () => SystemService.CheckForUpdate() as Promise<UpdateInfo>;
+/** Download + verify the newest release through the Wails updater (stages it). */
+export const downloadAndInstallUpdate = () => SystemService.DownloadAndInstallUpdate() as Promise<void>;
+/** Hand the staged update to the helper and relaunch into the new build. */
+export const restartApp = () => SystemService.RestartApp() as Promise<void>;
 
 // ── tray ──
 export const refreshTray = () => SystemService.RefreshTray() as Promise<void>;

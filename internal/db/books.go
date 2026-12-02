@@ -128,10 +128,26 @@ func BookIDByHash(ctx context.Context, q Querier, hash string) (*int64, error) {
 	return &id, nil
 }
 
+// clampPagination keeps SQLite from treating a negative LIMIT as "no limit".
+// Zero remains a valid empty page; negative offsets are equivalent to zero.
+func clampPagination(limit, offset, fallback, maxLimit int64) (int64, int64) {
+	if limit < 0 {
+		limit = fallback
+	}
+	if limit > maxLimit {
+		limit = maxLimit
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return limit, offset
+}
+
 // ListBooks runs the library-grid query for a sidebar selection. The WHERE
 // clause and ORDER BY are assembled dynamically, so this uses plain positional
 // placeholders.
 func ListBooks(ctx context.Context, q Querier, query models.LibraryQuery, sortBy string, limit, offset int64) ([]models.Book, error) {
+	limit, offset = clampPagination(limit, offset, 20, 200)
 	where := []string{"1=1"}
 	var binds []any
 
@@ -679,6 +695,7 @@ func CountLibrary(ctx context.Context, q Querier) (LibraryCounts, error) {
 // SearchLibrary runs full-text search across every chapter of every book,
 // returning the best-ranked passages with the query highlighted.
 func SearchLibrary(ctx context.Context, q Querier, text string, bookID *int64, limit int64) ([]models.SearchHit, error) {
+	limit, _ = clampPagination(limit, 0, 20, 60)
 	match := ftsQuery(text)
 	if match == `""` {
 		return []models.SearchHit{}, nil

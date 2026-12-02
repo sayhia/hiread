@@ -102,4 +102,17 @@ describe("useChapterImages", () => {
     releaseImages();
     root.remove();
   });
+
+  it("assigns descriptive figure index aria-labels when alt is omitted", async () => {
+    const root = mountBody('<img data-res="OEBPS/img/0001.jpg"><img data-res="OEBPS/img/0002.jpg">');
+    const { resolveImages, releaseImages } = useChapterImages(ref(1), ref(root), {
+      figureLabel: (n) => `插图 ${n}`,
+    });
+    await resolveImages();
+    const imgs = root.querySelectorAll("img");
+    expect(imgs[0].getAttribute("aria-label")).toBe("插图 1");
+    expect(imgs[1].getAttribute("aria-label")).toBe("插图 2");
+    releaseImages();
+    root.remove();
+  });
 });

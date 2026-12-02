@@ -9,9 +9,11 @@ import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import * as api from "../api";
 import { useUi } from "../stores/ui";
 import { isMac, modCombo } from "../lib/platform";
+import { safeGet, safeSet } from "../lib/storage";
 import { reportError, withUndo } from "../stores/toasts";
 import { pendingCollectionDeletes, pendingTagDeletes } from "../lib/pendingDeletes";
 import { TAG_PALETTE, tagColor } from "../lib/tagColors";
+import { useLibraryDragDrop } from "../composables/useLibraryDragDrop";
 import type { Collection, LibraryQuery, Tag } from "../types";
 import ContextMenu, { type MenuEntry } from "./ContextMenu.vue";
 import Icon from "./Icon.vue";
@@ -22,6 +24,7 @@ const emit = defineEmits<{
   (e: "open-settings"): void;
   (e: "search-click"): void;
   (e: "select-highlights"): void;
+  (e: "select-stats"): void;
   (e: "ai-assistant"): void;
 }>();
 
@@ -35,6 +38,42 @@ const tags = useQuery({ queryKey: ["tags"], queryFn: api.listTags, staleTime: 30
 
 const showCounts = computed(() => ui.prefs.showSidebarCounts);
 const isHighlightsPane = computed(() => ui.middlePane === "highlights");
+const isStatsPane = computed(() => ui.middlePane === "stats");
+
+const sbFilter = ref("");
+const totalShelvesAndTags = computed(
+  () => (collections.data.value?.length ?? 0) + (tags.data.value?.length ?? 0),
+);
+const filteredCollections = computed(() => {
+  const list = collections.data.value ?? [];
+  const q = sbFilter.value.trim().toLowerCase();
+  return q ? list.filter((c) => c.name.toLowerCase().includes(q)) : list;
+});
+const filteredTags = computed(() => {
+  const list = tags.data.value ?? [];
+  const q = sbFilter.value.trim().toLowerCase();
+  return q ? list.filter((tg) => tg.name.toLowerCase().includes(q)) : list;
+});
+const completionPct = computed(() => {
+  const c = counts.data.value;
+  if (!c || !c.all) return 0;
+  return Math.round((c.finished / c.all) * 100);
+});
+
+const shelvesCollapsed = ref(safeGet("sidebar.shelvesCollapsed") === "1");
+const tagsCollapsed = ref(safeGet("sidebar.tagsCollapsed") === "1");
+const showShelves = computed(() => !shelvesCollapsed.value || !!sbFilter.value.trim());
+const showTags = computed(() => !tagsCollapsed.value || !!sbFilter.value.trim());
+
+function toggleShelves() {
+  shelvesCollapsed.value = !shelvesCollapsed.value;
+  safeSet("sidebar.shelvesCollapsed", shelvesCollapsed.value ? "1" : "0");
+}
+
+function toggleTags() {
+  tagsCollapsed.value = !tagsCollapsed.value;
+  safeSet("sidebar.tagsCollapsed", tagsCollapsed.value ? "1" : "0");
+}
 
 const newShelf = ref(false);
 const newTag = ref(false);
@@ -60,113 +99,16 @@ function invalidateShelves() {
   qc.invalidateQueries({ queryKey: ["books"] });
 }
 
-// ── reordering shelves and tags ──────────────────────────────────────────
-// Both lists carry a position the backend already sorts by; this is the way
-// to set it. A shelf is dragged onto the gap above or below another shelf —
-// tags likewise — and the two lists never mix, so a drag can only ever land
-// somewhere sensible.
-type DragKind = "collection" | "tag";
-interface DragState {
-  kind: DragKind;
-  id: number;
-  /** Row the pointer is currently over, and which side of its middle. */
-  overId: number | null;
-  below: boolean;
-}
-const drag = ref<DragState | null>(null);
-/** Cover-wall book hovering a shelf or tag — distinct from reorder. */
-const bookDropOver = ref<{ kind: DragKind; id: number } | null>(null);
-
-const rowsOf = (kind: DragKind): { id: number }[] =>
-  (kind === "collection" ? collections.data.value : tags.data.value) ?? [];
-
-function onDragStart(kind: DragKind, id: number, ev: DragEvent) {
-  drag.value = { kind, id, overId: null, below: false };
-  if (ev.dataTransfer) {
-    ev.dataTransfer.effectAllowed = "move";
-    // Some engines refuse to start a drag with an empty payload.
-    ev.dataTransfer.setData("text/plain", String(id));
-  }
-}
-
-function isBookDrag(ev: DragEvent): boolean {
-  return Array.from(ev.dataTransfer?.types ?? []).includes("application/x-hiread-book");
-}
-
-function onDragOver(kind: DragKind, id: number, ev: DragEvent) {
-  if (isBookDrag(ev)) {
-    ev.preventDefault();
-    if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
-    bookDropOver.value = { kind, id };
-    return;
-  }
-  const d = drag.value;
-  if (!d || d.kind !== kind) return; // a tag never drops among shelves
-  ev.preventDefault();
-  if (ev.dataTransfer) ev.dataTransfer.dropEffect = "move";
-  const box = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-  drag.value = { ...d, overId: id, below: ev.clientY > box.top + box.height / 2 };
-}
-
-function onBookDragLeave(kind: DragKind, id: number, ev: DragEvent) {
-  if (bookDropOver.value?.kind !== kind || bookDropOver.value.id !== id) return;
-  const next = ev.relatedTarget as Node | null;
-  if (!next || !(ev.currentTarget as HTMLElement).contains(next)) {
-    bookDropOver.value = null;
-  }
-}
-
-/** Where the insertion line is drawn: above or below the row under the
- *  pointer, and never against the dragged row itself. */
-function dropEdge(kind: DragKind, id: number): "above" | "below" | null {
-  const d = drag.value;
-  if (!d || d.kind !== kind || d.overId !== id || d.id === id) return null;
-  return d.below ? "below" : "above";
-}
-
-async function onDrop(kind: DragKind, targetId: number, ev?: DragEvent) {
-  bookDropOver.value = null;
-  const bookRaw = ev?.dataTransfer?.getData("application/x-hiread-book")
-    || ev?.dataTransfer?.getData("text/plain")
-    || "";
-  const bookId = bookRaw.startsWith("book:") ? Number(bookRaw.slice(5)) : Number(bookRaw);
-  if (Number.isFinite(bookId) && bookId > 0 && !drag.value) {
-    try {
-      if (kind === "collection") await api.setBookCollection(bookId, targetId);
-      else await api.setBookTag(bookId, targetId, true);
-      invalidateShelves();
-    } catch (e) {
-      reportError(e);
-    }
-    return;
-  }
-
-  const d = drag.value;
-  drag.value = null;
-  if (!d || d.kind !== kind || d.id === targetId) return;
-
-  const rows = rowsOf(kind);
-  const ids = rows.map((r) => r.id).filter((id) => id !== d.id);
-  const at = ids.indexOf(targetId);
-  if (at === -1) return;
-  ids.splice(d.below ? at + 1 : at, 0, d.id);
-
-  // Show the new order at once — a list that snaps back while the write is in
-  // flight reads as a failed drag.
-  const key = kind === "collection" ? ["collections"] : ["tags"];
-  const byId = new Map(rows.map((r) => [r.id, r]));
-  qc.setQueryData(
-    key,
-    ids.map((id) => byId.get(id)),
-  );
-  try {
-    await (kind === "collection" ? api.reorderCollections(ids) : api.reorderTags(ids));
-  } catch (e) {
-    reportError(e);
-  } finally {
-    qc.invalidateQueries({ queryKey: key });
-  }
-}
+const {
+  drag,
+  bookDropOver,
+  onDragStart,
+  onDragOver,
+  onBookDragLeave,
+  dropEdge,
+  onDrop,
+  clearDrag,
+} = useLibraryDragDrop(collections.data, tags.data, invalidateShelves);
 
 function createShelf(name: string) {
   api.createCollection(name).then(invalidateShelves).catch(reportError);
@@ -294,6 +236,7 @@ function tagMenu(ev: MouseEvent, tag: Tag) {
 
       <div class="rail-nav">
         <button
+          type="button"
           class="rail-item"
           :class="{ active: isActive({ kind: 'all' }) }"
           :aria-current="isActive({ kind: 'all' }) || undefined"
@@ -304,6 +247,7 @@ function tagMenu(ev: MouseEvent, tag: Tag) {
           <Icon name="books" :size="18" />
         </button>
         <button
+          type="button"
           class="rail-item"
           :class="{ active: isActive({ kind: 'reading' }) }"
           :aria-current="isActive({ kind: 'reading' }) || undefined"
@@ -314,6 +258,7 @@ function tagMenu(ev: MouseEvent, tag: Tag) {
           <Icon name="book" :size="18" />
         </button>
         <button
+          type="button"
           class="rail-item"
           :class="{ active: isActive({ kind: 'favorite' }) }"
           :aria-current="isActive({ kind: 'favorite' }) || undefined"
@@ -324,6 +269,7 @@ function tagMenu(ev: MouseEvent, tag: Tag) {
           <Icon name="star" :size="18" />
         </button>
         <button
+          type="button"
           class="rail-item"
           :class="{ active: isActive({ kind: 'finished' }) }"
           :aria-current="isActive({ kind: 'finished' }) || undefined"
@@ -344,12 +290,24 @@ function tagMenu(ev: MouseEvent, tag: Tag) {
         >
           <Icon name="highlighter" :size="18" />
         </button>
+        <button
+          class="rail-item"
+          :class="{ active: isStatsPane }"
+          :aria-current="isStatsPane || undefined"
+          :title="t('smart.stats')"
+          :aria-label="t('smart.stats')"
+          type="button"
+          @click="emit('select-stats')"
+        >
+          <Icon name="chart" :size="18" />
+        </button>
       </div>
 
       <div class="rail-spacer" />
 
       <div class="rail-foot">
         <button
+          type="button"
           class="rail-item"
           :title="t('library.addBooks')"
           :aria-label="t('library.addBooks')"
@@ -358,6 +316,7 @@ function tagMenu(ev: MouseEvent, tag: Tag) {
           <Icon name="plus" :size="18" />
         </button>
         <button
+          type="button"
           class="rail-item"
           :title="t('ai.title')"
           :aria-label="t('ai.title')"
@@ -366,6 +325,7 @@ function tagMenu(ev: MouseEvent, tag: Tag) {
           <Icon name="sparkle" :size="18" />
         </button>
         <button
+          type="button"
           class="rail-item"
           :title="`${t('sidebar.settings')} (${modCombo(',')})`"
           :aria-label="t('sidebar.settings')"
@@ -382,83 +342,249 @@ function tagMenu(ev: MouseEvent, tag: Tag) {
         <span class="sb-brand-name">{{ t("app.name") }}</span>
       </div>
 
-      <button class="sidebar-search" @click="emit('search-click')">
+      <button type="button" class="sidebar-search" @click="emit('search-click')">
         <Icon name="search" :size="13" />
         <span>{{ t("sidebar.search") }}</span>
         <kbd>{{ modCombo("K") }}</kbd>
       </button>
 
       <div class="sidebar-scroll">
-        <div class="sb-section-title">
-          {{ t("sidebar.shelves") }}
-          <span class="sb-section-actions">
-            <button :title="t('sidebar.newShelf')" :aria-label="t('sidebar.newShelf')" @click="newShelf = true">
-              <Icon name="plus" :size="13" />
-            </button>
-          </span>
-        </div>
-
-        <div v-if="!collections.data.value?.length" class="sb-empty">
-          {{ t("sidebar.noShelves") }}
-        </div>
-        <button
-          v-for="c in collections.data.value ?? []"
-          :key="c.id"
-          class="sb-item"
-          :class="[
-            { active: isActive({ kind: 'collection', value: c.id }), dragging: drag?.id === c.id && drag?.kind === 'collection' },
-            { 'drop-book': bookDropOver?.kind === 'collection' && bookDropOver?.id === c.id },
-            dropEdge('collection', c.id) ? `drop-${dropEdge('collection', c.id)}` : '',
-          ]"
-          draggable="true"
-          @dragstart="onDragStart('collection', c.id, $event)"
-          @dragover="onDragOver('collection', c.id, $event)"
-          @dragleave="onBookDragLeave('collection', c.id, $event)"
-          @drop.prevent="onDrop('collection', c.id, $event)"
-          @dragend="drag = null"
-          @click="selectQuery({ kind: 'collection', value: c.id }, c.name)"
-          @contextmenu.prevent="shelfMenu($event, c)"
-        >
-          <span class="sb-ico"><Icon name="folder" :size="15" /></span>
-          <span class="sb-label">{{ c.name }}</span>
-          <span v-if="showCounts && c.bookCount" class="sb-count">{{ c.bookCount }}</span>
-        </button>
-
-        <div class="sb-section-title">
-          {{ t("sidebar.tags") }}
-          <span class="sb-section-actions">
-            <button :title="t('sidebar.newTag')" :aria-label="t('sidebar.newTag')" @click="newTag = true">
-              <Icon name="plus" :size="13" />
-            </button>
-          </span>
-        </div>
-        <div v-if="!tags.data.value?.length" class="sb-empty">
-          {{ t("sidebar.noTags") }}
-        </div>
-        <template v-if="tags.data.value?.length">
+        <div class="sb-browse">
+          <div class="sb-section-title">{{ t("sidebar.browse") }}</div>
           <button
-            v-for="tg in tags.data.value"
-            :key="tg.id"
+            type="button"
+            class="sb-item"
+            :class="{ active: isActive({ kind: 'all' }) }"
+            @click="selectQuery({ kind: 'all' }, t('smart.all'))"
+          >
+            <span class="sb-ico"><Icon name="books" :size="15" /></span>
+            <span class="sb-label">{{ t("smart.all") }}</span>
+            <span v-if="showCounts && counts.data.value?.all" class="sb-count">{{ counts.data.value.all }}</span>
+          </button>
+          <button
+            type="button"
+            class="sb-item"
+            :class="{ active: isActive({ kind: 'reading' }) }"
+            @click="selectQuery({ kind: 'reading' }, t('smart.reading'))"
+          >
+            <span class="sb-ico"><Icon name="book" :size="15" /></span>
+            <span class="sb-label">{{ t("smart.reading") }}</span>
+            <span v-if="showCounts && counts.data.value?.reading" class="sb-count">{{ counts.data.value.reading }}</span>
+          </button>
+          <button
+            type="button"
+            class="sb-item"
+            :class="{ active: isActive({ kind: 'favorite' }) }"
+            @click="selectQuery({ kind: 'favorite' }, t('smart.favorite'))"
+          >
+            <span class="sb-ico"><Icon name="star" :size="15" /></span>
+            <span class="sb-label">{{ t("smart.favorite") }}</span>
+            <span v-if="showCounts && counts.data.value?.favorite" class="sb-count">{{ counts.data.value.favorite }}</span>
+          </button>
+          <button
+            type="button"
+            class="sb-item"
+            :class="{ active: isActive({ kind: 'finished' }) }"
+            @click="selectQuery({ kind: 'finished' }, t('smart.finished'))"
+          >
+            <span class="sb-ico"><Icon name="check-all" :size="15" /></span>
+            <span class="sb-label">{{ t("smart.finished") }}</span>
+            <span v-if="showCounts && counts.data.value?.finished" class="sb-count">{{ counts.data.value.finished }}</span>
+          </button>
+          <button
+            type="button"
+            class="sb-item"
+            :class="{ active: isHighlightsPane }"
+            @click="emit('select-highlights')"
+          >
+            <span class="sb-ico"><Icon name="highlighter" :size="15" /></span>
+            <span class="sb-label">{{ t("smart.highlights") }}</span>
+          </button>
+          <button
+            type="button"
+            class="sb-item"
+            :class="{ active: isStatsPane }"
+            @click="emit('select-stats')"
+          >
+            <span class="sb-ico"><Icon name="chart" :size="15" /></span>
+            <span class="sb-label">{{ t("smart.stats") }}</span>
+          </button>
+        </div>
+
+        <label v-if="totalShelvesAndTags >= 6 || sbFilter" class="sb-filter-wrap">
+          <Icon name="search" :size="11" />
+          <input
+            v-model="sbFilter"
+            type="search"
+            class="sb-filter-input"
+            :placeholder="t('sidebar.filterShelves')"
+            :aria-label="t('sidebar.filterShelves')"
+            @keydown.escape.stop.prevent="sbFilter = ''"
+          />
+          <button
+            v-if="sbFilter"
+            type="button"
+            class="sb-filter-clear"
+            :aria-label="t('library.clearSearch')"
+            @click="sbFilter = ''"
+          >
+            <Icon name="x" :size="10" />
+          </button>
+        </label>
+
+        <div class="sb-section-title">
+          <button
+            type="button"
+            class="sb-section-toggle"
+            data-section="shelves"
+            :aria-expanded="showShelves"
+            @click="toggleShelves"
+          >
+            <Icon name="chevron-down" :size="11" class="sb-section-chev" :class="{ collapsed: !showShelves }" />
+            <span>{{ t("sidebar.shelves") }}</span>
+          </button>
+          <span class="sb-section-actions">
+            <button type="button" :title="t('sidebar.newShelf')" :aria-label="t('sidebar.newShelf')" @click="newShelf = true">
+              <Icon name="plus" :size="13" />
+            </button>
+          </span>
+        </div>
+
+        <template v-if="showShelves">
+          <button
+            v-if="!collections.data.value?.length"
+            type="button"
+            class="sb-empty sb-empty-card"
+            @click="newShelf = true"
+          >
+            <Icon name="plus" :size="12" />
+            <span>{{ t("sidebar.noShelves") }}</span>
+          </button>
+          <button
+            type="button"
+            v-for="c in filteredCollections"
+            :key="c.id"
             class="sb-item"
             :class="[
-              { active: isActive({ kind: 'tag', value: tg.id }), dragging: drag?.id === tg.id && drag?.kind === 'tag' },
-              { 'drop-book': bookDropOver?.kind === 'tag' && bookDropOver?.id === tg.id },
-              dropEdge('tag', tg.id) ? `drop-${dropEdge('tag', tg.id)}` : '',
+              { active: isActive({ kind: 'collection', value: c.id }), dragging: drag?.id === c.id && drag?.kind === 'collection' },
+              { 'drop-book': bookDropOver?.kind === 'collection' && bookDropOver?.id === c.id },
+              dropEdge('collection', c.id) ? `drop-${dropEdge('collection', c.id)}` : '',
             ]"
             draggable="true"
-            @dragstart="onDragStart('tag', tg.id, $event)"
-            @dragover="onDragOver('tag', tg.id, $event)"
-            @dragleave="onBookDragLeave('tag', tg.id, $event)"
-            @drop.prevent="onDrop('tag', tg.id, $event)"
-            @dragend="drag = null"
-            @click="selectQuery({ kind: 'tag', value: tg.id }, tg.name)"
-            @contextmenu.prevent="tagMenu($event, tg)"
+            @dragstart="onDragStart('collection', c.id, $event)"
+            @dragover="onDragOver('collection', c.id, $event)"
+            @dragleave="onBookDragLeave('collection', c.id, $event)"
+            @drop.prevent="onDrop('collection', c.id, $event)"
+            @dragend="clearDrag"
+            @click="selectQuery({ kind: 'collection', value: c.id }, c.name)"
+            @dblclick.stop="renaming = c"
+            @contextmenu.prevent="shelfMenu($event, c)"
           >
-            <span class="sb-ico"><span class="tag-dot" :style="{ background: tagColor(tg.color) }" /></span>
-            <span class="sb-label">{{ tg.name }}</span>
-            <span v-if="showCounts && tg.bookCount" class="sb-count">{{ tg.bookCount }}</span>
+            <span class="sb-ico"><Icon name="folder" :size="15" /></span>
+            <span class="sb-label">{{ c.name }}</span>
+            <span v-if="showCounts && c.bookCount" class="sb-count">{{ c.bookCount }}</span>
           </button>
         </template>
+
+        <div class="sb-section-title">
+          <button
+            type="button"
+            class="sb-section-toggle"
+            data-section="tags"
+            :aria-expanded="showTags"
+            @click="toggleTags"
+          >
+            <Icon name="chevron-down" :size="11" class="sb-section-chev" :class="{ collapsed: !showTags }" />
+            <span>{{ t("sidebar.tags") }}</span>
+          </button>
+          <span class="sb-section-actions">
+            <button type="button" :title="t('sidebar.newTag')" :aria-label="t('sidebar.newTag')" @click="newTag = true">
+              <Icon name="plus" :size="13" />
+            </button>
+          </span>
+        </div>
+        <template v-if="showTags">
+          <button
+            v-if="!tags.data.value?.length"
+            type="button"
+            class="sb-empty sb-empty-card"
+            @click="newTag = true"
+          >
+            <Icon name="plus" :size="12" />
+            <span>{{ t("sidebar.noTags") }}</span>
+          </button>
+          <template v-if="filteredTags.length">
+            <button
+              type="button"
+              v-for="tg in filteredTags"
+              :key="tg.id"
+              class="sb-item"
+              :class="[
+                { active: isActive({ kind: 'tag', value: tg.id }), dragging: drag?.id === tg.id && drag?.kind === 'tag' },
+                { 'drop-book': bookDropOver?.kind === 'tag' && bookDropOver?.id === tg.id },
+                dropEdge('tag', tg.id) ? `drop-${dropEdge('tag', tg.id)}` : '',
+              ]"
+              draggable="true"
+              @dragstart="onDragStart('tag', tg.id, $event)"
+              @dragover="onDragOver('tag', tg.id, $event)"
+              @dragleave="onBookDragLeave('tag', tg.id, $event)"
+              @drop.prevent="onDrop('tag', tg.id, $event)"
+              @dragend="clearDrag"
+              @click="selectQuery({ kind: 'tag', value: tg.id }, tg.name)"
+              @dblclick.stop="renamingTag = tg"
+              @contextmenu.prevent="tagMenu($event, tg)"
+            >
+              <span class="sb-ico"><span class="tag-dot" :style="{ background: tagColor(tg.color) }" /></span>
+              <span class="sb-label">{{ tg.name }}</span>
+              <span v-if="showCounts && tg.bookCount" class="sb-count">{{ tg.bookCount }}</span>
+            </button>
+          </template>
+        </template>
+      </div>
+
+      <div v-if="showCounts && counts.data.value" class="sidebar-stats-foot">
+        <div
+          v-if="counts.data.value.all > 0"
+          class="sidebar-stats-progress"
+          aria-hidden="true"
+        >
+          <div class="sidebar-stats-progress-fill" :style="{ width: `${completionPct}%` }" />
+        </div>
+        <button
+          type="button"
+          class="sidebar-stat-item"
+          :class="{ active: isActive({ kind: 'all' }) }"
+          :title="t('smart.all')"
+          :aria-label="t('smart.all')"
+          @click="selectQuery({ kind: 'all' }, t('smart.all'))"
+        >
+          <span class="sidebar-stat-val">{{ counts.data.value.all ?? 0 }}</span>
+          <span class="sidebar-stat-lbl">{{ t('studio.library') }}</span>
+        </button>
+        <div class="sidebar-stat-sep" aria-hidden="true" />
+        <button
+          type="button"
+          class="sidebar-stat-item"
+          :class="{ active: isActive({ kind: 'reading' }) }"
+          :title="t('smart.reading')"
+          :aria-label="t('smart.reading')"
+          @click="selectQuery({ kind: 'reading' }, t('smart.reading'))"
+        >
+          <span class="sidebar-stat-val">{{ counts.data.value.reading ?? 0 }}</span>
+          <span class="sidebar-stat-lbl">{{ t('smart.reading') }}</span>
+        </button>
+        <div class="sidebar-stat-sep" aria-hidden="true" />
+        <button
+          type="button"
+          class="sidebar-stat-item"
+          :class="{ active: isActive({ kind: 'finished' }) }"
+          :title="t('smart.finished')"
+          :aria-label="t('smart.finished')"
+          @click="selectQuery({ kind: 'finished' }, t('smart.finished'))"
+        >
+          <span class="sidebar-stat-val">{{ counts.data.value.finished ?? 0 }}</span>
+          <span class="sidebar-stat-lbl">{{ t('smart.finished') }}</span>
+        </button>
       </div>
     </div>
 

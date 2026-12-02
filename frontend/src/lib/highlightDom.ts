@@ -9,7 +9,8 @@
 // node-testable; this module is exercised in the running webview.
 
 import { findAnchor, type HighlightAnchor } from "./anchor";
-import { highlightBg } from "./highlightColors";
+import { highlightBg, highlightSwatch } from "./highlightColors";
+import { getHighlightStyle } from "./highlightStyles";
 import type { Highlight } from "../types";
 
 /** A text node plus the running plain-text offset at which it starts. */
@@ -215,6 +216,8 @@ function wrapRange(
 
     const mark = document.createElement("mark");
     mark.dataset.hl = String(hl.id);
+    mark.dataset.hlStyle = getHighlightStyle(hl.id);
+    mark.style.setProperty("--hl-color", highlightSwatch(hl.color));
     mark.style.backgroundColor = highlightBg(hl.color);
     mark.style.borderRadius = "2px";
     mark.style.cursor = "pointer";

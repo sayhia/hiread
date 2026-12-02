@@ -32,6 +32,16 @@ export function CheckForUpdate(): $CancellablePromise<$models.UpdateInfo | null>
 }
 
 /**
+ * DownloadAndInstallUpdate runs a fresh check and, when a newer release
+ * exists, downloads and verifies it through the Wails updater. The staged
+ * payload is swapped in by RestartApp; returns the "noUpdate" code when the
+ * running build is already newest.
+ */
+export function DownloadAndInstallUpdate(): $CancellablePromise<void> {
+    return $Call.ByID(3205787876);
+}
+
+/**
  * IsFullscreen reports the current window's fullscreen state so the UI
  * can seed itself on mount (or after a native-side toggle).
  */
@@ -45,6 +55,15 @@ export function IsFullscreen(): $CancellablePromise<boolean> {
  */
 export function RefreshTray(): $CancellablePromise<void> {
     return $Call.ByID(1278130536);
+}
+
+/**
+ * RestartApp hands the staged update to the updater helper, which waits for
+ * this process to exit, replaces the on-disk binary and relaunches. Errors
+ * with updater.ErrNotReady when nothing was staged.
+ */
+export function RestartApp(): $CancellablePromise<void> {
+    return $Call.ByID(2255090051);
 }
 
 /**

@@ -12,7 +12,8 @@ export type IconName =
   | "eye" | "eye-off" | "trash" | "mute" | "pin" | "x" | "command"
   | "copy" | "list" | "grid" | "text" | "alert" | "hiread"
   | "play" | "pause" | "skip-back" | "skip-fwd" | "headphones"
-  | "highlighter" | "book" | "books" | "toc";
+  | "highlighter" | "book" | "books" | "toc"
+  | "sun" | "moon" | "sidebar" | "chart";
 
 const STROKE = 1.6;
 
@@ -502,5 +503,44 @@ const props = withDefaults(
     <path d="M12 3 19.8 7.5 19.8 16.5 12 21 4.2 16.5 4.2 7.5Z" />
     <path d="M9.5 13.3a2.2 2.2 0 0 1 2.2 2.2M9.5 11.4a4.1 4.1 0 0 1 4.1 4.1" />
     <circle cx="9.5" cy="15.5" r="1.05" :fill="color" stroke="none" />
+  </svg>
+
+  <svg
+    v-else-if="name === 'sun'"
+    :width="size" :height="size" viewBox="0 0 24 24" fill="none"
+    :stroke="color" :stroke-width="STROKE" stroke-linecap="round"
+    stroke-linejoin="round" aria-hidden="true"
+  >
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 2.5v2M12 19.5v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.5 12h2M19.5 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+  </svg>
+
+  <svg
+    v-else-if="name === 'moon'"
+    :width="size" :height="size" viewBox="0 0 24 24" fill="none"
+    :stroke="color" :stroke-width="STROKE" stroke-linecap="round"
+    stroke-linejoin="round" aria-hidden="true"
+  >
+    <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z" />
+  </svg>
+
+  <svg
+    v-else-if="name === 'sidebar'"
+    :width="size" :height="size" viewBox="0 0 24 24" fill="none"
+    :stroke="color" :stroke-width="STROKE" stroke-linecap="round"
+    stroke-linejoin="round" aria-hidden="true"
+  >
+    <rect x="3" y="4" width="18" height="16" rx="2.5" />
+    <path d="M9 4v16" />
+  </svg>
+
+  <svg
+    v-else-if="name === 'chart'"
+    :width="size" :height="size" viewBox="0 0 24 24" fill="none"
+    :stroke="color" :stroke-width="STROKE" stroke-linecap="round"
+    stroke-linejoin="round" aria-hidden="true"
+  >
+    <path d="M3 19.5h18" />
+    <path d="M7 16v-5M12 16V6M17 16v-8" />
   </svg>
 </template>

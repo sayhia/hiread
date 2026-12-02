@@ -76,11 +76,11 @@ onBeforeUnmount(() => ui.useBookProfile(null));
     <div class="empty" style="flex: 1">
       <div class="glyph"><Icon name="alert" :size="22" /></div>
       <div>{{ t("reader.bookLoadError") }}</div>
-      <button class="empty-retry" @click="book.refetch()">
+      <button type="button" class="empty-retry" @click="book.refetch()">
         <Icon name="refresh" :size="12" />
         {{ t("common.retry") }}
       </button>
-      <button class="empty-retry" @click="emit('close')">
+      <button type="button" class="empty-retry" @click="emit('close')">
         {{ t("common.close") }}
       </button>
     </div>

@@ -6,6 +6,7 @@
 import type { WritableComputedRef } from "vue";
 import { createI18n } from "vue-i18n";
 import * as api from "./api";
+import { safeGet, safeSet } from "./lib/storage";
 import zh from "./locales/zh.json";
 import en from "./locales/en.json";
 import ja from "./locales/ja.json";
@@ -23,7 +24,7 @@ const SUPPORTED: Language[] = LANGUAGES.map((l) => l.code);
 
 /** Resolve the startup language: saved choice → system locale → English. */
 export function detectLanguage(): Language {
-  const saved = localStorage.getItem(STORAGE_KEY);
+  const saved = safeGet(STORAGE_KEY);
   if (saved && SUPPORTED.includes(saved as Language)) return saved as Language;
   const sys = (navigator.language || "en").toLowerCase();
   if (sys.startsWith("zh")) return "zh";
@@ -59,7 +60,7 @@ export const currentLocale = (): Language => localeRef.value;
 
 /** Switch the active language and remember it across launches. */
 export function setLanguage(lang: Language): void {
-  localStorage.setItem(STORAGE_KEY, lang);
+  safeSet(STORAGE_KEY, lang);
   localeRef.value = lang;
   document.documentElement.lang = lang;
   persistToBackend(lang);

@@ -16,10 +16,13 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import * as api from "../../../api";
 import { useUi } from "../../../stores/ui";
+import { toast } from "../../../stores/toasts";
 import type { Block } from "../../../lib/pdfText";
 import { metrics, scrollTo, stepFor } from "../../../lib/reading/position";
+import Icon from "../../Icon.vue";
 import HighlightLayer from "../../HighlightLayer.vue";
 import ReaderStatus from "../text/ReaderStatus.vue";
+import { copyText } from "../../../lib/clipboard";
 
 const props = defineProps<{
   bookId: number;
@@ -45,6 +48,8 @@ const ui = useUi();
 
 const scrollRef = ref<HTMLDivElement>();
 const bodyRef = ref<HTMLDivElement>();
+const pageCopied = ref(false);
+let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** Blocks carry the page they came from, so the two views agree on where the
  *  reader is without either having to know about the other's geometry. */
@@ -109,18 +114,52 @@ function onScroll() {
 }
 
 const empty = computed(() => !props.loading && props.blocks.length === 0);
-
-function lastBlockPage() {
+const maxPage = computed(() => {
   let m = 1;
   for (const b of props.blocks) if (b.page > m) m = b.page;
   return m;
+});
+const totalPages = computed(() => Math.max(props.pages ?? 0, maxPage.value));
+const pagePct = computed(() =>
+  totalPages.value > 0 ? Math.min(100, Math.round((props.page / totalPages.value) * 100)) : 0,
+);
+
+function currentPageText(): string {
+  const pageBlocks = props.blocks.filter((b) => b.page === props.page);
+  const src = pageBlocks.length > 0 ? pageBlocks : props.blocks.slice(0, 12);
+  return src.map((b) => b.text).join("\n\n").trim();
+}
+
+async function copyPageText() {
+  const txt = currentPageText();
+  if (!txt) return;
+  try {
+    if (!(await copyText(txt))) { throw new Error("copy"); }
+    pageCopied.value = true;
+    if (copyTimer) clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => {
+      pageCopied.value = false;
+    }, 1800);
+    toast.show(t("reader.textCopied"));
+  } catch {
+    toast.error(t("common.copyFailed"));
+  }
+}
+
+function askAiPage() {
+  const txt = currentPageText().slice(0, 700);
+  if (!txt) {
+    ui.requestAi(undefined, "ask", props.bookId);
+    return;
+  }
+  ui.requestAi(t("highlights.askAiPrompt", { quote: txt }), "ask", props.bookId);
 }
 
 function pageBound() {
   // Bound by extracted prose, not the file's page count — a scanned tail
   // has no [data-page] and scrolling there used to claim page 411 while
   // the article stayed on the last real paragraph.
-  return lastBlockPage();
+  return maxPage.value;
 }
 
 function goToPage(page: number) {
@@ -155,11 +194,14 @@ onMounted(() => {
   refreshBlockEls();
   scrollToPage(props.page);
 });
+let layoutRaf = 0;
 watch(
-  () => props.blocks.length,
+  () => props.blocks,
   () => {
     if (props.blocks.length) {
-      requestAnimationFrame(() => {
+      cancelAnimationFrame(layoutRaf);
+      layoutRaf = requestAnimationFrame(() => {
+        layoutRaf = 0;
         refreshBlockEls();
         scrollToPage(props.page);
       });
@@ -198,6 +240,8 @@ watch(
 onBeforeUnmount(() => {
   flushSave();
   cancelAnimationFrame(scrollRaf);
+  cancelAnimationFrame(layoutRaf);
+  if (copyTimer) clearTimeout(copyTimer);
 });
 
 defineExpose({ goToPage, pageBy });
@@ -223,6 +267,49 @@ defineExpose({ goToPage, pageBy });
       </div>
 
       <article v-else class="article reader-content">
+        <div class="pdf-text-actions">
+          <div class="pdf-text-page-nav">
+            <button
+              v-if="maxPage > 1"
+              type="button"
+              class="pdf-text-nav-btn"
+              :disabled="page <= 1"
+              :title="t('reader.prevPage')"
+              :aria-label="t('reader.prevPage')"
+              @click="goToPage(page - 1)"
+            >
+              <Icon name="chevron-right" :size="11" :style="{ transform: 'rotate(180deg)' }" />
+            </button>
+            <span class="pdf-text-page-badge">
+              {{ t("reader.pageNo", { n: page }) }}<template v-if="totalPages > 1"> / {{ totalPages }}</template>
+            </span>
+            <span v-if="totalPages > 1" class="pdf-text-pct">{{ pagePct }}%</span>
+            <button
+              v-if="maxPage > 1"
+              type="button"
+              class="pdf-text-nav-btn"
+              :disabled="page >= maxPage"
+              :title="t('reader.nextPage')"
+              :aria-label="t('reader.nextPage')"
+              @click="goToPage(page + 1)"
+            >
+              <Icon name="chevron-right" :size="11" />
+            </button>
+          </div>
+          <button
+            type="button"
+            class="pdf-text-act-btn pdf-text-copy-btn"
+            :class="{ copied: pageCopied }"
+            @click="copyPageText"
+          >
+            <Icon :name="pageCopied ? 'check' : 'copy'" :size="12" />
+            {{ pageCopied ? t("reader.textCopied") : t("reader.copyPageText") }}
+          </button>
+          <button type="button" class="pdf-text-act-btn accent" @click="askAiPage">
+            <Icon name="sparkle" :size="12" />
+            {{ t("highlights.askAi") }}
+          </button>
+        </div>
         <div class="article-body" ref="bodyRef">
           <template v-for="(b, i) in blocks" :key="i">
             <h2 v-if="b.kind === 'heading'" :data-page="b.page">{{ b.text }}</h2>

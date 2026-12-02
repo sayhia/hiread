@@ -12,7 +12,7 @@ priority: "extra"
 maintainer: "sunmking <sunmking@users.noreply.github.com>"
 description: "A fast, local-first desktop ebook reader"
 vendor: "Hiread"
-homepage: "https://github.com/sunmking/hiread"
+homepage: "https://github.com/sayhia/hiread"
 license: "MIT"
 release: "1"
 

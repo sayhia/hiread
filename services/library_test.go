@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"hiread/internal/appstate"
+	"hiread/internal/books"
 	"hiread/internal/db"
 	"hiread/internal/models"
 )
@@ -239,6 +240,41 @@ func TestPickerCopyAndKnownExt(t *testing.T) {
 		t.Error("known book extensions were rejected")
 	}
 	if isKnownBookExt("notes.bin") || isKnownBookExt("archive.zip") {
-		t.Error("unknown extensions were accepted")
+		t.Error("unknown book extensions were accepted")
+	}
+}
+
+func TestImportPathRejectsOversizedFile(t *testing.T) {
+	s := newLibrary(t)
+	path := filepath.Join(t.TempDir(), "large.pdf")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	// Sparse storage keeps the test cheap while exercising the size guard.
+	if err := os.Truncate(path, books.MaxImportBytes+1); err != nil {
+		t.Fatalf("Truncate: %v", err)
+	}
+	if got := s.importPath(path); got.Error != "fileTooLarge" {
+		t.Fatalf("importPath error = %q, want fileTooLarge", got.Error)
+	}
+}
+
+func TestVisitImportPathSurfacesWalkError(t *testing.T) {
+	var out []string
+	// A directory WalkDir cannot read must become a visible import failure,
+	// not a silently dropped batch entry. os.ErrPermission keeps this test
+	// independent of OS permission semantics (root / Windows).
+	if err := visitImportPath(&out, "root", "root/blocked", nil, os.ErrPermission); err != nil {
+		t.Fatalf("visit: %v", err)
+	}
+	if len(out) != 1 || out[0] != "root/blocked" {
+		t.Fatalf("unreadable entry swallowed: %v", out)
+	}
+}
+
+func TestImportPathRejectsDirectory(t *testing.T) {
+	s := newLibrary(t)
+	if got := s.importPath(t.TempDir()); got.Error != "fileUnreadable" {
+		t.Fatalf("importPath(dir) = %+v, want fileUnreadable", got)
 	}
 }

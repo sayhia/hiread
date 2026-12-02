@@ -3,6 +3,7 @@ package books
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -37,6 +38,13 @@ const (
 	compPalmDoc  = 2
 	compHuffCdic = 17480
 )
+
+// maxMOBITotalBytes caps the markup a single MOBI import may decompress to.
+// It mirrors the EPUB total decompression budget. The header's textLength is
+// untrusted: it must never drive an allocation on its own.
+const maxMOBITotalBytes = maxEPUBTotalBytes
+
+var errMOBITotalBytes = errors.New("mobi: total uncompressed size limit exceeded")
 
 func parseMOBI(data []byte) (*Book, error) {
 	db, err := parsePalmDB(data)
@@ -340,26 +348,31 @@ func (h *mobiHeader) coverIndex() int {
 
 // rawML concatenates and decompresses the text records into the book's markup.
 func (d *palmDB) rawML(h *mobiHeader) ([]byte, error) {
+	return d.rawMLWithLimit(h, int(maxMOBITotalBytes))
+}
+
+// rawMLWithLimit bounds the total decompressed markup. The header's textLength
+// is untrusted, and both PalmDOC and HUFF/CDIC can amplify a small record, so
+// the budget is enforced on every record and inside the decoders.
+func (d *palmDB) rawMLWithLimit(h *mobiHeader, limit int) ([]byte, error) {
 	var dec func([]byte) ([]byte, error)
 	switch h.compression {
 	case compNone:
 		dec = func(b []byte) ([]byte, error) { return b, nil }
 	case compPalmDoc:
-		dec = func(b []byte) ([]byte, error) { return palmDocUnpack(b), nil }
+		dec = func(b []byte) ([]byte, error) { return palmDocUnpack(b, limit), nil }
 	case compHuffCdic:
 		hc, err := d.loadHuffCdic(h)
 		if err != nil {
 			return nil, err
 		}
-		dec = hc.unpack
+		dec = func(b []byte) ([]byte, error) { return hc.unpack(b, limit) }
 	default:
 		return nil, fmt.Errorf("mobi: unknown compression %d", h.compression)
 	}
 
 	var out bytes.Buffer
-	if h.textLength > 0 {
-		out.Grow(h.textLength)
-	}
+	total := 0
 	for i := 1; i <= h.textRecords; i++ {
 		rec := d.record(i)
 		if rec == nil {
@@ -369,6 +382,10 @@ func (d *palmDB) rawML(h *mobiHeader) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		if total+len(chunk) > limit {
+			return nil, errMOBITotalBytes
+		}
+		total += len(chunk)
 		out.Write(chunk)
 	}
 	raw := out.Bytes()
@@ -429,9 +446,16 @@ func backwardVarintSize(rec []byte) int {
 // palmDocUnpack decompresses PalmDOC's LZ77 variant: literals, short literal
 // runs, back-references, and the space-plus-letter shortcut that makes English
 // text compress as well as it does.
-func palmDocUnpack(in []byte) []byte {
-	out := make([]byte, 0, len(in)*4)
+func palmDocUnpack(in []byte, limit int) []byte {
+	capHint := len(in) * 4
+	if capHint > limit {
+		capHint = limit
+	}
+	out := make([]byte, 0, capHint)
 	for i := 0; i < len(in); {
+		if len(out) >= limit {
+			return out
+		}
 		c := in[i]
 		i++
 		switch {
@@ -462,7 +486,7 @@ func palmDocUnpack(in []byte) []byte {
 				continue
 			}
 			// Copy byte by byte: runs may overlap the bytes being written.
-			for k := 0; k < n; k++ {
+			for k := 0; k < n && len(out) < limit; k++ {
 				out = append(out, out[len(out)-dist])
 			}
 		}
@@ -561,9 +585,9 @@ func (d *palmDB) loadHuffCdic(h *mobiHeader) (*huffCdic, error) {
 }
 
 // unpack expands one compressed text record.
-func (hc *huffCdic) unpack(data []byte) ([]byte, error) {
+func (hc *huffCdic) unpack(data []byte, limit int) ([]byte, error) {
 	var out bytes.Buffer
-	if err := hc.unpackInto(&out, data, 0); err != nil {
+	if err := hc.unpackInto(&out, data, 0, limit); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil
@@ -573,7 +597,7 @@ func (hc *huffCdic) unpack(data []byte) ([]byte, error) {
 // level; anything deeper is a corrupt or hostile dictionary cycling on itself.
 const maxPhraseDepth = 8
 
-func (hc *huffCdic) unpackInto(out *bytes.Buffer, data []byte, depth int) error {
+func (hc *huffCdic) unpackInto(out *bytes.Buffer, data []byte, depth int, limit int) error {
 	if depth > maxPhraseDepth {
 		return fmt.Errorf("mobi: dictionary recursion too deep")
 	}
@@ -616,10 +640,13 @@ func (hc *huffCdic) unpackInto(out *bytes.Buffer, data []byte, depth int) error 
 		}
 		p := hc.phrases[r]
 		if p.decoded {
+			if out.Len()+len(p.data) > limit {
+				return errMOBITotalBytes
+			}
 			out.Write(p.data)
 			continue
 		}
-		if err := hc.unpackInto(out, p.data, depth+1); err != nil {
+		if err := hc.unpackInto(out, p.data, depth+1, limit); err != nil {
 			return err
 		}
 	}

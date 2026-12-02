@@ -55,6 +55,18 @@ const ENGINES = [
   { value: "bing", label: () => "Bing" },
 ];
 
+const QUICK_LANG_CODES = ["zh-CN", "zh", "en", "ja", "ko"];
+const quickLangs = computed(() => {
+  const picked = QUICK_LANG_CODES.map((code) => LANGUAGES.find((l) => l.code === code)).filter(
+    (l): l is (typeof LANGUAGES)[number] => !!l,
+  );
+  return picked.length >= 2 ? picked.slice(0, 4) : LANGUAGES.slice(0, 4);
+});
+
+const progressPct = computed(() =>
+  props.total > 0 ? Math.min(100, Math.round((props.done / props.total) * 100)) : 0,
+);
+
 const engineLabel = (v: string) => ENGINES.find((e) => e.value === v)?.label() ?? v;
 </script>
 
@@ -62,13 +74,13 @@ const engineLabel = (v: string) => ENGINES.find((e) => e.value === v)?.label() ?
   <div class="tr-pop-backdrop" @click="swallowPageClick(); onClose()" />
   <div class="tr-pop" ref="pop" role="dialog" aria-modal="true" :aria-label="t('reader.translateOptions')">
     <div class="tr-pop-modes" role="group" :aria-label="t('reader.tbTranslate')">
-      <button :class="{ on: view === 'original' }" @click="onView('original')">
+      <button type="button" :class="{ on: view === 'original' }" @click="onView('original')">
         {{ t("reader.original") }}
       </button>
-      <button :class="{ on: view === 'bilingual' }" @click="onView('bilingual')">
+      <button type="button" :class="{ on: view === 'bilingual' }" @click="onView('bilingual')">
         {{ t("reader.bilingual") }}
       </button>
-      <button :class="{ on: view === 'translation' }" @click="onView('translation')">
+      <button type="button" :class="{ on: view === 'translation' }" @click="onView('translation')">
         {{ t("reader.translation") }}
       </button>
     </div>
@@ -77,6 +89,7 @@ const engineLabel = (v: string) => ENGINES.find((e) => e.value === v)?.label() ?
       <span>{{ t("reader.translateTitle") }}</span>
       <select
         class="s-select"
+        :aria-label="t('reader.translateTitle')"
         :value="lang"
         :disabled="busy"
         @change="onLang(($event.target as HTMLSelectElement).value)"
@@ -85,10 +98,26 @@ const engineLabel = (v: string) => ENGINES.find((e) => e.value === v)?.label() ?
       </select>
     </label>
 
+    <div v-if="quickLangs.length" class="tr-pop-quick-langs" role="group" :aria-label="t('reader.translateTitle')">
+      <button
+        v-for="ql in quickLangs"
+        :key="ql.code"
+        type="button"
+        class="tr-pop-lang-chip"
+        :class="{ on: lang === ql.code }"
+        :disabled="busy"
+        :aria-pressed="lang === ql.code"
+        @click="onLang(ql.code)"
+      >
+        {{ ql.label }}
+      </button>
+    </div>
+
     <label class="tr-pop-row">
       <span>{{ t("reader.translateEngine") }}</span>
       <select
         class="s-select"
+        :aria-label="t('reader.translateEngine')"
         :value="engine"
         :disabled="busy"
         @change="onEngine(($event.target as HTMLSelectElement).value)"
@@ -101,7 +130,10 @@ const engineLabel = (v: string) => ENGINES.find((e) => e.value === v)?.label() ?
       {{ t("reader.translateNeedsKey") }}
     </div>
     <div v-if="busy" class="tr-pop-note" :class="{ busy: total > 0 }">
-      {{ t("reader.translating") }}{{ total > 0 ? ` ${done}/${total}` : "" }}
+      <div class="tr-pop-progress-head">
+        <span>{{ t("reader.translating") }}{{ total > 0 ? ` ${done}/${total}` : "" }}</span>
+        <span v-if="total > 0" class="tr-pop-pct">{{ progressPct }}%</span>
+      </div>
       <div
         v-if="total > 0"
         class="tr-pop-progress"
@@ -110,7 +142,7 @@ const engineLabel = (v: string) => ENGINES.find((e) => e.value === v)?.label() ?
         aria-valuemin="0"
         :aria-valuemax="total"
       >
-        <i :style="{ width: `${Math.min(100, (done / total) * 100)}%` }" />
+        <i :style="{ width: `${progressPct}%` }" />
       </div>
     </div>
     <div v-else-if="translated" class="tr-pop-note">

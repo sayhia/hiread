@@ -130,6 +130,12 @@ func main() {
 	// shows. The PNG is already a superellipse — NSApp will not round it.
 	appicon.Apply(iconName)
 
+	// The in-app updater is optional: a failure here (offline, misconfig) must
+	// not stop the app from starting — the About pane reports it instead.
+	if err := services.InitUpdater(); err != nil {
+		log.Printf("hiread: updater unavailable: %v", err)
+	}
+
 	// Build the HTTP client from persisted network settings. hiread reaches the
 	// network only for AI, translation and font downloads — a library needs
 	// nothing fetched to be read.

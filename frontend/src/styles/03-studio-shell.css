@@ -1,0 +1,982 @@
+/* ====== Sidebar: icon rail + feeds panel ====== */
+.sidebar {
+  display: flex;
+  flex-direction: row;
+  position: relative;
+  min-height: 0;
+}
+
+/* The rail — narrow, darkest surface; brand, smart-view nav, global actions. */
+.rail {
+  width: var(--col-rail);
+  flex-shrink: 0;
+  background: var(--paper);
+  border-right: 1px solid var(--hair);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px 0 10px;
+  position: relative;
+  z-index: 1;
+}
+/* macOS overlays the traffic lights on the top-left (over the rail), so it
+   reserves a strip; other platforms only need a thin breathing gap. */
+:root[data-platform="mac"] .rail { padding-top: 42px; }
+:root[data-platform="other"] .rail { padding-top: 14px; }
+
+.rail-brand {
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 16px;
+  flex-shrink: 0;
+}
+.rail-brand-mark {
+  width: 28px;
+  height: 28px;
+  display: block;
+  object-fit: contain;
+  border-radius: 7px;
+  /* Night sky is navy — without a well it vanishes on the dark rail. */
+  background: var(--icon-well);
+}
+
+.rail-nav,
+.rail-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+.rail-spacer { flex: 1; }
+
+.rail-item {
+  position: relative;
+  width: 40px;
+  height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: 1px solid transparent;
+  color: var(--muted);
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background .15s, color .15s, border-color .15s, transform .12s cubic-bezier(.22, .61, .36, 1);
+}
+.rail-item:hover { background: var(--hover); color: var(--ink-2); }
+.rail-item:active { transform: scale(0.95); }
+.rail-item.active {
+  color: var(--accent);
+  background: color-mix(in oklch, var(--accent) 12%, transparent);
+  border-color: color-mix(in oklch, var(--accent) 24%, transparent);
+  box-shadow: var(--shadow-raise);
+}
+.rail-item:disabled { cursor: default; opacity: 0.45; }
+.rail-item:disabled:hover { background: none; color: var(--muted); transform: none; }
+
+
+/* Fallback focus ring for interactive elements the registry below hasn't
+   named — a native <button> or role=button the app grows later still shows
+   where the keyboard is. The named rules below have higher specificity and
+   win where they apply; components with their own scoped ring (e.g. .hl-card)
+   outrank it too. Inputs keep their own border+ring treatment, so this
+   deliberately stops at buttons. */
+button:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Consistent keyboard focus ring across the primary interactive surfaces —
+   one accent outline so tabbing reads the same everywhere (mouse users see
+   nothing thanks to :focus-visible). */
+.rail-item:focus-visible,
+.sb-item:focus-visible,
+.sb-section-title button:focus-visible,
+.tb-btn:focus-visible,
+.list-meta-btn:focus-visible,
+.sidebar-search:focus-visible,
+.cp-input input:focus-visible,
+.s-select:focus-visible,
+.about-btn:focus-visible,
+.about-link:focus-visible,
+.version-chip:focus-visible,
+.toast-action:focus-visible,
+.toast-dismiss:focus-visible,
+.reader-overlay-close:focus-visible,
+.hl-tab:focus-visible,
+.s-btn:focus-visible,
+.toc-item:focus-visible,
+.toc-hit:focus-visible,
+.toc-note:focus-visible,
+.toc-tabs button:focus-visible,
+.toc-mark-del:focus-visible,
+.ai-asst-tab:focus-visible,
+.ai-asst-preset:focus-visible,
+.ai-asst-source:focus-visible,
+.ai-asst-stop:focus-visible,
+.rs-swatch:focus-visible,
+.rs-seg button:focus-visible,
+.rp-tabs button:focus-visible,
+.rp-close:focus-visible,
+.tb-seg button:focus-visible,
+.pdf-fit:focus-visible,
+.tr-toggle button:focus-visible,
+.chapter-nav-btn:focus-visible,
+.link-back:focus-visible,
+.tb-more-menu button:focus-visible,
+.s-toggle:focus-visible,
+.hlc-check:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Press feedback — none of the interactive surfaces had an :active state, so
+   clicks felt dead. Transparent-fill controls deepen their hover wash to the
+   stronger --selected; solid / bordered controls dim slightly instead (so the
+   press doesn't clobber their fill). The play button keeps its accent fill. */
+.rail-item:active,
+.sb-item:active,
+.tb-btn:active,
+.list-meta-btn:active,
+.ctx-item:active {
+  background: var(--selected);
+}
+/* These two keep a bare :active from being shadowed by their :hover rules
+   (equal specificity, later in the file): :hover:active wins on a mouse press
+   and still fires on touch, so the press feedback actually renders. */
+.toc-item:hover:active,
+.tb-more-menu button:hover:active {
+  background: var(--selected);
+}
+/* The same shadowing hits the sidebar rows, toolbar buttons and context-menu
+   rows, whose :hover rules also sit later than the press group above. */
+.sb-item:hover:active,
+.tb-btn:hover:active,
+.ctx-item:hover:active {
+  background: var(--selected);
+}
+.s-btn:active,
+.about-btn:active {
+  filter: brightness(0.93);
+}
+
+/* The panel — feeds + tags; the lighter sidebar surface. */
+.sidebar-panel {
+  flex: 1;
+  min-width: 0;
+  background: var(--panel);
+  border-right: 1px solid var(--hair);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+:root[data-platform="mac"] .sidebar-panel { padding-top: 30px; }
+:root[data-platform="other"] .sidebar-panel { padding-top: 8px; }
+
+.sb-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 16px 14px 12px;
+  height: 26px;
+  flex-shrink: 0;
+  user-select: none;
+}
+.sb-brand-name {
+  font-family: var(--ui);
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.028em;
+  color: var(--ink);
+}
+/* an accent tick after the wordmark — a small "signal" mark */
+.sb-brand-name::after {
+  content: ".";
+  color: var(--accent);
+}
+
+.sidebar-search {
+  /* The button reset makes the field as wide as the panel. Side margins
+     then overflow into the library. Stretch in the column instead. */
+  width: auto;
+  align-self: stretch;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 6px 12px 10px;
+  height: 26px;
+  border-radius: 7px;
+  background: var(--paper);
+  border: 1px solid var(--hair);
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: text;
+  transition: border-color .15s;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.sidebar-search:hover { border-color: var(--hair-strong); }
+.sidebar-search kbd {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--hover);
+  border: 1px solid var(--hair);
+  color: var(--muted);
+}
+
+.sidebar-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 8px 12px;
+}
+
+.sidebar-stats-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  gap: 2px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--hair);
+  background: var(--panel);
+  flex-shrink: 0;
+  user-select: none;
+}
+.sidebar-stat-item {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  background: transparent;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 4px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background .14s var(--ease-out), transform .12s var(--ease-out);
+}
+.sidebar-stat-item:hover {
+  background: var(--hover);
+}
+.sidebar-stat-item:active {
+  transform: scale(0.96);
+}
+.sidebar-stat-item.active {
+  background: color-mix(in oklch, var(--accent) 10%, transparent);
+}
+.sidebar-stat-val {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  transition: color .14s ease;
+}
+.sidebar-stat-item.active .sidebar-stat-val {
+  color: var(--accent-ink);
+}
+.sidebar-stat-lbl {
+  font-size: 10.5px;
+  color: var(--muted);
+  font-weight: 500;
+  transition: color .14s ease;
+}
+.sidebar-stat-item.active .sidebar-stat-lbl {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.sidebar-stat-sep {
+  width: 1px;
+  height: 20px;
+  background: var(--hair);
+  flex-shrink: 0;
+}
+
+/* Empty-library state: a short line plus the way out (the Source Hub). */
+.sb-browse {
+  display: none;
+}
+.studio-shell .sb-browse {
+  display: block;
+  padding-bottom: 6px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--hair);
+}
+.sb-empty {
+  padding: 8px 12px 10px;
+  font-size: 12px;
+  color: var(--muted-2);
+  line-height: 1.5;
+}
+.sb-empty-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: calc(100% - 16px);
+  margin: 4px 8px 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--hair);
+  background: color-mix(in oklch, var(--ink) 2%, transparent);
+  color: var(--muted);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .14s ease, color .14s ease, background .14s ease, transform .12s ease;
+}
+.sb-empty-card:hover {
+  border-color: color-mix(in oklch, var(--accent) 40%, var(--hair-strong));
+  color: var(--ink);
+  background: var(--hover);
+  transform: translateX(1px);
+}
+.sb-empty p { margin: 0 0 10px; }
+.sb-empty .s-btn { font-size: 12px; padding: 5px 11px; }
+
+.sb-section-title {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+  padding: 14px 10px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  white-space: nowrap;
+}
+.sb-section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.sb-section-title button {
+  background: none;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .14s var(--ease-out), color .14s var(--ease-out), transform .12s var(--ease-out);
+}
+.sb-section-title button:hover { background: var(--hover); color: var(--ink); }
+.sb-section-title button:active { transform: scale(0.9); }
+.sb-section-title button.active,
+.sb-section-title button.active:hover { color: var(--accent); }
+
+.sb-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: calc(var(--row-py) + 16px);
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  font-size: 13px;
+  color: var(--ink-2);
+  cursor: pointer;
+  font-weight: 450;
+  user-select: none;
+  position: relative;
+  transition: background .12s;
+}
+.sb-item:hover { background: var(--hover); }
+.sb-item.active {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 550;
+}
+.sb-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  background: var(--accent);
+  border-radius: 0 3px 3px 0;
+}
+/* Reordering: the row being dragged fades, and the gap it would land in is
+   drawn as a line. ::after, because .active already owns ::before. */
+.sb-item.dragging { opacity: .4; }
+.sb-item.drop-above::after,
+.sb-item.drop-below::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px;
+  pointer-events: none;
+}
+.sb-item.drop-above::after { top: -1px; }
+.sb-item.drop-below::after { bottom: -1px; }
+.sb-item.drop-book {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--accent) 55%, transparent);
+}
+
+.sb-item .sb-ico {
+  width: 16px; height: 16px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.sb-item.active .sb-ico { color: var(--accent); }
+.sb-item .sb-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-item .sb-count {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.sb-item.active .sb-count { color: var(--accent-ink); }
+
+
+/* ═══════════ Backend integration additions ═══════════ */
+
+/* drag regions for the frameless Tauri window — dragging is driven by the
+   `data-tauri-drag-region` attribute on the panel headers, gated by the
+   `core:window:allow-start-dragging` capability. */
+.titlebar { pointer-events: auto; }
+
+
+
+
+
+
+/* ==========================================================================
+   ATELIER STUDIO REDESIGN — Top Studio Header + Collapsible Dock + Gallery
+   ========================================================================== */
+
+.studio-window {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  background: var(--paper);
+  color: var(--ink);
+  overflow: hidden;
+}
+
+/* Top Unified Studio Header */
+.studio-header {
+  height: 48px;
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 0 16px;
+  background: color-mix(in oklch, var(--paper) 88%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: 1px solid var(--hair);
+  -webkit-app-region: drag;
+  user-select: none;
+  z-index: 20;
+}
+:root[data-native-chrome="true"] .studio-header {
+  padding-left: 82px;
+}
+.studio-header button,
+.studio-header input,
+.studio-header a {
+  -webkit-app-region: no-drag;
+}
+
+.studio-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  justify-self: start;
+  overflow: hidden;
+}
+
+.studio-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding-right: 6px;
+  flex-shrink: 0;
+}
+.studio-brand-mark {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  object-fit: contain;
+  background: var(--icon-well);
+}
+.studio-brand-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.studio-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px;
+  border-radius: 8px;
+  background: color-mix(in oklch, var(--ink) 5%, transparent);
+  border: 1px solid var(--hair);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.studio-nav::-webkit-scrollbar { display: none; }
+
+.studio-nav-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .14s ease, color .14s ease, box-shadow .14s ease;
+}
+.studio-nav-pill:hover {
+  color: var(--ink);
+  background: color-mix(in oklch, var(--ink) 4%, transparent);
+}
+.studio-nav-pill.active {
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(17, 19, 24, 0.08), 0 0 0 1px var(--hair);
+  font-weight: 600;
+}
+[data-theme="dark"] .studio-nav-pill.active {
+  background: var(--panel-2);
+  color: var(--accent-contrast);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--hair-strong);
+}
+
+
+
+.studio-header-center {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.studio-search-pill {
+  width: clamp(200px, 24vw, 300px);
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--hair-strong);
+  background: var(--sheet);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: var(--shadow-raise);
+  transition: border-color .15s ease, box-shadow .15s ease, color .15s ease, transform .12s ease;
+}
+[data-theme="dark"] .studio-search-pill {
+  background: color-mix(in oklch, var(--panel-2) 90%, transparent);
+}
+.studio-search-pill:hover {
+  border-color: color-mix(in oklch, var(--accent) 45%, var(--hair-strong));
+  color: var(--ink);
+  box-shadow: var(--shadow-raise), 0 0 0 1px color-mix(in oklch, var(--accent) 15%, transparent);
+}
+.studio-search-pill:active {
+  transform: scale(0.985);
+}
+.studio-search-text {
+  flex: 1;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.studio-search-pill kbd {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--panel);
+  border: 1px solid var(--hair-strong);
+  box-shadow: 0 1px 0 var(--hair);
+  color: var(--muted);
+  line-height: 1.4;
+  transition: border-color .14s var(--ease-out), color .14s var(--ease-out);
+}
+.studio-search-pill:hover kbd {
+  border-color: color-mix(in oklch, var(--accent) 35%, var(--hair-strong));
+  color: var(--ink-2);
+}
+
+.studio-header-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  justify-self: end;
+  flex-shrink: 0;
+}
+
+.studio-icon-btn {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background .14s var(--ease-out), color .14s var(--ease-out), border-color .14s var(--ease-out), transform .12s var(--ease-out);
+}
+.studio-icon-btn svg {
+  transition: transform .22s var(--ease-spring);
+}
+.studio-icon-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.studio-icon-btn:hover svg {
+  transform: scale(1.08);
+}
+.studio-icon-btn:active {
+  transform: scale(0.94);
+}
+.studio-icon-btn.on {
+  background: var(--sheet);
+  color: var(--ink);
+  border-color: var(--hair);
+  box-shadow: var(--shadow-raise);
+}
+
+.studio-action-btn {
+  height: 30px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 7px;
+  border: 1px solid var(--hair-strong);
+  background: var(--sheet);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  box-shadow: var(--shadow-raise);
+  transition: border-color .14s ease, background .14s ease, color .14s ease, transform .12s ease;
+}
+[data-theme="dark"] .studio-action-btn {
+  background: var(--panel-2);
+}
+.studio-action-btn:hover {
+  border-color: color-mix(in oklch, var(--accent) 45%, var(--hair-strong));
+  color: var(--ink);
+  box-shadow: var(--shadow-raise), 0 0 0 1px color-mix(in oklch, var(--accent) 15%, transparent);
+}
+.studio-action-btn:active {
+  transform: scale(0.97);
+}
+
+.studio-primary-btn {
+  height: 30px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 7px;
+  border: 0;
+  background: var(--ink);
+  color: var(--sheet);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  box-shadow: var(--shadow-raise);
+  transition: transform .12s ease, opacity .14s ease, box-shadow .14s ease;
+}
+.studio-primary-btn:hover {
+  opacity: 0.92;
+  box-shadow: 0 2px 6px rgba(17, 19, 24, 0.16);
+}
+.studio-primary-btn:active { transform: scale(0.96); }
+[data-theme="dark"] .studio-primary-btn {
+  background: #F4F4F5;
+  color: #090B10;
+}
+
+/* Studio Body: Integrated Native Left Dock + Seamless Editorial Canvas */
+.studio-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 0;
+  padding: 0;
+  background: var(--sheet);
+  position: relative;
+}
+
+.studio-dock {
+  position: relative;
+  width: var(--col-sidebar);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-radius: 0;
+  background: var(--panel);
+  border: 0;
+  border-right: 1px solid var(--hair);
+  box-shadow: none;
+  overflow: hidden;
+  transition: width .2s cubic-bezier(.16, 1, 0.3, 1);
+}
+.studio-dock .sidebar {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+/* Hide redundant left rail & duplicate brand/search inside Studio Dock
+   while keeping Sidebar.vue DOM contracts intact for standalone unit tests. */
+.studio-shell .rail,
+.studio-shell .titlebar,
+.studio-shell .sb-brand,
+.studio-shell .sidebar-search {
+  display: none;
+}
+.studio-shell .sidebar-panel {
+  width: 100%;
+  border-right: 0;
+  background: transparent;
+  padding-top: 12px;
+}
+.studio-dock-resize {
+  right: -3px;
+  left: auto;
+  z-index: 10;
+}
+
+.studio-canvas {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 0;
+  background: var(--sheet);
+  border: 0;
+  box-shadow: none;
+  overflow: hidden;
+}
+.studio-canvas .list {
+  flex: 1;
+  min-height: 0;
+  border-right: 0;
+  background: transparent;
+}
+:root[data-platform="mac"] .studio-canvas .list-header {
+  padding-top: 16px;
+}
+
+
+/* Responsive compact header behavior on narrower windows */
+@media (max-width: 980px) {
+  .studio-header {
+    grid-template-columns: auto minmax(110px, 200px) auto;
+    padding: 0 14px;
+    gap: 10px;
+  }
+  .studio-brand-name,
+  .studio-action-btn span,
+  .studio-primary-btn span {
+    display: none;
+  }
+  .studio-action-btn,
+  .studio-primary-btn {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+  .studio-nav-pill {
+    padding: 0 9px;
+    font-size: 11.5px;
+    gap: 4px;
+  }
+}
+
+/* Studio Dock refinements: rounded pill rows + crisp section headers */
+.studio-shell .sb-section-title {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 12px 12px 6px;
+}
+.studio-shell .sb-item {
+  margin: 2px 8px;
+  width: calc(100% - 16px);
+  border-radius: 9px;
+  padding: 6px 10px;
+  transition: background .14s var(--ease-out), color .14s var(--ease-out), box-shadow .14s var(--ease-out), transform .12s var(--ease-out);
+}
+.studio-shell .sb-item:active {
+  transform: scale(0.985);
+}
+.studio-shell .sb-item.active {
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: var(--shadow-raise), 0 0 0 1px var(--hair);
+}
+.studio-shell .sb-item.drop-book {
+  background: color-mix(in oklch, var(--accent) 12%, var(--sheet));
+  color: var(--accent-ink);
+  box-shadow: inset 0 0 0 1.5px var(--accent), var(--accent-glow);
+}
+.studio-shell .sb-item.active::before {
+  display: none;
+}
+[data-theme="dark"] .studio-shell .sb-item.active {
+  background: var(--panel-2);
+  box-shadow: var(--card-glass), 0 1px 3px rgba(0, 0, 0, 0.35), 0 0 0 1px var(--hair-strong);
+}
+
+@media (max-width: 720px) {
+  .studio-header {
+    padding: 0 10px;
+    gap: 8px;
+  }
+  .studio-search-pill {
+    width: clamp(130px, 28vw, 180px);
+  }
+  .studio-search-pill kbd {
+    display: none;
+  }
+}
+
+
+/* ==========================================================================
+   SCROLLTIDE ROUNDS 1–10 — Studio Polish Across CommandPalette, AI, Popovers,
+   Settings, List-View Preview & Modals
+   ========================================================================== */
+
+/* Round 1–3: Studio Nav Polish, Sidebar Counts & Library Eyebrow */
+.studio-nav-pill.active svg {
+  color: var(--accent-ink);
+}
+.studio-shell .sb-count {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--ink) 5%, transparent);
+  color: var(--muted);
+}
+.studio-shell .sb-item.active .sb-count {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-header,
+  .studio-nav-pill,
+  .rail-item,
+  .sb-item {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+[data-reduce-motion="1"] .studio-header,
+[data-reduce-motion="1"] .studio-nav-pill,
+[data-reduce-motion="1"] .rail-item,
+[data-reduce-motion="1"] .sb-item {
+  animation-duration: 0.01ms !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* ===== Round 2 Studio Polish: Header Nav Badges, Focus Rings & Paint Containment ===== */
+.studio-nav-pill-count {
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--ink) 8%, transparent);
+  color: var(--muted);
+  line-height: 1.3;
+}
+.studio-nav-pill.active .studio-nav-pill-count {
+  background: color-mix(in oklch, var(--accent) 18%, transparent);
+  color: var(--accent-ink);
+}
+.studio-brand-name {
+  text-wrap: balance;
+}
+.sb-count {
+  font-variant-numeric: tabular-nums;
+}
+.sb-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 34px;
+}
+.studio-icon-btn:focus-visible,
+.studio-nav-pill:focus-visible,
+.studio-search-pill:focus-visible,
+.studio-action-btn:focus-visible,
+.studio-primary-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.studio-icon-btn:active,
+.studio-action-btn:active,
+.studio-primary-btn:active,
+.studio-nav-pill:active {
+  transform: scale(0.96);
+}
+[data-theme="dark"] .studio-search-pill:hover {
+  border-color: var(--hair-strong);
+}

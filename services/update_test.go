@@ -22,3 +22,10 @@ func TestVersionLess(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseAPIUsesCanonicalRepository(t *testing.T) {
+	const want = "https://api.github.com/repos/sayhia/hiread/releases/latest"
+	if releaseAPI != want {
+		t.Fatalf("releaseAPI = %q, want %q", releaseAPI, want)
+	}
+}

@@ -3,7 +3,7 @@
 // would be a tracker. Each one is resolved to a typed blob URL after the body
 // mounts.
 
-import { onBeforeUnmount, ref, type Ref } from "vue";
+import { getCurrentInstance, onBeforeUnmount, ref, type Ref } from "vue";
 import * as api from "../../api";
 import { imageBlob } from "../../lib/imageBytes";
 
@@ -26,6 +26,8 @@ export function useChapterImages(
     /** Fired (once per frame) after a figure decodes and the chapter's
      *  height/width has changed — the reader puts itself back by ratio. */
     onLayout?: () => void;
+    /** Localized figure label factory when an image lacks meaningful alt text. */
+    figureLabel?: (index: number) => string;
   },
 ) {
   const objectUrls: string[] = [];
@@ -46,15 +48,24 @@ export function useChapterImages(
     });
   }
 
+  function fallbackLabel(idx: number): string {
+    return opts?.figureLabel ? opts.figureLabel(idx) : `Figure ${idx}`;
+  }
+
   function publishSrcs() {
     const srcs: string[] = [];
     const alts: string[] = [];
     const found = boundRoot
       ? Array.from(boundRoot.querySelectorAll<HTMLImageElement>("img[data-res]"))
       : [];
+    let figIdx = 0;
     for (const img of found) {
       if (!img.src || img.classList.contains("img-ornament") || img.classList.contains("img-missing")) {
         continue;
+      }
+      figIdx += 1;
+      if (img.dataset.altFallback) {
+        img.setAttribute("aria-label", fallbackLabel(figIdx));
       }
       srcs.push(img.src);
       alts.push(img.dataset.altFallback ? "" : (img.getAttribute("alt") ?? ""));
@@ -172,6 +183,7 @@ export function useChapterImages(
     const root = bodyRef.value;
     const id = bookId.value;
     if (!root || id == null) return;
+    releaseImages();
     const my = ++gen;
     bindRoot(root);
     const imgs = Array.from(root.querySelectorAll<HTMLImageElement>("img[data-res]"));
@@ -198,9 +210,11 @@ export function useChapterImages(
     }
     const srcs: string[] = [];
     const alts: string[] = [];
+    let figIdx = 0;
     for (const r of resolved) {
       if (!r) continue;
       const { img, path, bytes, url } = r;
+      figIdx += 1;
       objectUrls.push(url);
       held.set(img, { url, bytes, path, retried: false });
       img.draggable = false;
@@ -209,9 +223,12 @@ export function useChapterImages(
       // near the view, so a long illustrated chapter does not unpack every
       // figure on open.
       img.loading = "lazy";
-      if (img.getAttribute("alt") == null) {
-        img.setAttribute("alt", altFromPath(path));
+      if (img.getAttribute("alt") == null || !(img.getAttribute("alt") ?? "").trim()) {
+        if (img.getAttribute("alt") == null) img.setAttribute("alt", altFromPath(path));
         img.dataset.altFallback = "1";
+        if (!img.getAttribute("aria-label")) {
+          img.setAttribute("aria-label", fallbackLabel(figIdx));
+        }
       }
       img.tabIndex = 0;
       img.setAttribute("role", "button");
@@ -225,7 +242,7 @@ export function useChapterImages(
     imageAlts.value = alts;
   }
 
-  onBeforeUnmount(releaseImages);
+  if (getCurrentInstance()) onBeforeUnmount(releaseImages);
 
   return { imageSrcs, imageAlts, viewerIndex, releaseImages, resolveImages };
 }

@@ -17,10 +17,12 @@ import { useI18n } from "vue-i18n";
 import { useQueryClient } from "@tanstack/vue-query";
 import * as api from "../../../api";
 import { useUi } from "../../../stores/ui";
+import { reportError } from "../../../stores/toasts";
 import { useDismiss } from "../../../composables/useDismiss";
 import { useMenuKeyboard } from "../../../composables/useMenuKeyboard";
 import { pageClickSwallowed, swallowPageClick } from "../../../composables/reader/useTextReaderInput";
 import { isMac } from "../../../lib/platform";
+import { safeGet, safeSet } from "../../../lib/storage";
 import { pageDirFromSide } from "../../../lib/reading/direction";
 import { findFolded } from "../../../lib/reading/searchFold";
 import type { BookDetail, SearchHit } from "../../../types";
@@ -93,12 +95,12 @@ const atPage = ref(props.book.progress.page || 1);
 
 const viewKey = computed(() => `pdfView.${props.book.id}`);
 onMounted(() => {
-  if (localStorage.getItem(viewKey.value) === "text") void showText();
+  if (safeGet(viewKey.value) === "text") void showText();
 });
 
 async function showText() {
   view.value = "text";
-  localStorage.setItem(viewKey.value, "text");
+  safeSet(viewKey.value, "text");
   if (blocks.value.length || reflowing.value) return;
   reflowing.value = true;
   try {
@@ -118,7 +120,7 @@ function onPdfReady() {
 
 function showPage() {
   view.value = "page";
-  localStorage.setItem(viewKey.value, "page");
+  safeSet(viewKey.value, "page");
   // Land where the prose was being read.
   requestAnimationFrame(() => pdfRef.value?.goToPage(atPage.value));
 }
@@ -164,13 +166,22 @@ function snippetNeedle(html: string): string {
   return marked.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 }
 
+const flashTimers = new Set<number>();
+function scheduleFlashTimer(fn: () => void, ms: number) {
+  const id = window.setTimeout(() => {
+    flashTimers.delete(id);
+    fn();
+  }, ms);
+  flashTimers.add(id);
+}
+
 function flashSnippet(needle: string, tries = 8) {
   const root =
     view.value === "text"
       ? document.querySelector(".pdf-text .article-body")
       : document.querySelector(".pdf-scroll");
   if (!root) {
-    if (tries > 0) window.setTimeout(() => flashSnippet(needle, tries - 1), 80);
+    if (tries > 0) scheduleFlashTimer(() => flashSnippet(needle, tries - 1), 80);
     return;
   }
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -184,14 +195,14 @@ function flashSnippet(needle: string, tries = 8) {
   }
   const at = findFolded(acc, needle);
   if (at < 0) {
-    if (tries > 0 && acc.length === 0) window.setTimeout(() => flashSnippet(needle, tries - 1), 80);
+    if (tries > 0 && acc.length === 0) scheduleFlashTimer(() => flashSnippet(needle, tries - 1), 80);
     return;
   }
   const span = nodes.find((s, i) => at >= s.start && at < (nodes[i + 1]?.start ?? Infinity));
   const el = span?.node.parentElement;
   if (!el) return;
   el.classList.add("hl-flash");
-  window.setTimeout(() => el.classList.remove("hl-flash"), 1500);
+  scheduleFlashTimer(() => el.classList.remove("hl-flash"), 1500);
   el.scrollIntoView({ block: "center", inline: "nearest" });
 }
 
@@ -286,7 +297,7 @@ function addBookmark() {
       qc.invalidateQueries({ queryKey: ["bookmarks", props.book.id] });
       emit("toast", t("reader.bookmarkAdded"));
     })
-    .catch(() => {});
+    .catch((e) => reportError(e));
 }
 
 function focusHighlight(chapter: number, id: number) {
@@ -325,7 +336,7 @@ function maybeFinish() {
       qc.invalidateQueries({ queryKey: ["libraryCounts"] });
       emit("toast", t("reader.markedFinished"));
     })
-    .catch(() => {});
+    .catch((e) => reportError(e));
 }
 
 function turnPage(by: number) {
@@ -339,8 +350,9 @@ function finish() {
     .then(() => {
       qc.invalidateQueries({ queryKey: ["book", props.book.id] });
       qc.invalidateQueries({ queryKey: ["books"] });
+      qc.invalidateQueries({ queryKey: ["libraryCounts"] });
     })
-    .catch(() => {});
+    .catch((e) => reportError(e));
 }
 
 function favorite() {
@@ -350,7 +362,7 @@ function favorite() {
       qc.invalidateQueries({ queryKey: ["book", props.book.id] });
       qc.invalidateQueries({ queryKey: ["books"] });
     })
-    .catch(() => {});
+    .catch((e) => reportError(e));
 }
 
 // ── keyboard ──────────────────────────────────────────────────────────────
@@ -509,7 +521,11 @@ watch(
     void showText();
   },
 );
-onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKey);
+  for (const id of flashTimers) window.clearTimeout(id);
+  flashTimers.clear();
+});
 </script>
 
 <template>
@@ -535,6 +551,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
       <div class="reader-toolbar reader-toolbar-v2" v-bind="isMac ? { 'data-tauri-drag-region': true } : {}">
         <div class="tb-cluster-start">
           <button
+            type="button"
             :class="['tb-btn', tocOpen ? 'on' : '']"
             @click="moreOpen = false; typeOpen = false; tocOpen = !tocOpen"
             :title="t('reader.toc')"
@@ -546,18 +563,22 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
         </div>
         <div class="tb-title-stack">
           <span class="tb-title-primary" :title="book.title">{{ book.title }}</span>
+          <span v-if="pageCount > 0" class="tb-title-secondary">
+            {{ t("reader.pageOf", { n: atPage, total: pageCount }) }}
+          </span>
         </div>
         <div class="tb-cluster-end">
           <div class="tb-cluster">
             <div class="tb-seg" role="group" :aria-label="t('reader.pdfView')">
-              <button :class="{ on: view === 'page' }" :aria-pressed="view === 'page'" @click="showPage">
+              <button type="button" :class="{ on: view === 'page' }" :aria-pressed="view === 'page'" @click="showPage">
                 {{ t("reader.pdfViewPage") }}
               </button>
-              <button :class="{ on: view === 'text' }" :aria-pressed="view === 'text'" @click="showText">
+              <button type="button" :class="{ on: view === 'text' }" :aria-pressed="view === 'text'" @click="showText">
                 {{ t("reader.pdfViewText") }}
               </button>
             </div>
             <button
+              type="button"
               :class="['tb-btn', 'tb-type', typeOpen ? 'on' : '']"
               @click="moreOpen = false; tocOpen = false; typeOpen = !typeOpen"
               :title="t('reader.type.title')"
@@ -568,6 +589,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
             </button>
             <div class="tb-more" ref="moreEl">
               <button
+                type="button"
                 :class="['tb-btn', moreOpen ? 'on' : '']"
                 @click="typeOpen = false; tocOpen = false; moreOpen = !moreOpen"
                 :title="t('reader.more')"
@@ -578,20 +600,21 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
                 <Icon name="more" :size="16" />
               </button>
               <div v-if="moreOpen" ref="moreMenuEl" class="tb-more-menu" role="menu" @keydown="onMoreKey">
-                <button role="menuitem" @click="pickMore(addBookmark)">
+                <button type="button" role="menuitem" @click="pickMore(addBookmark)">
                   <Icon name="bookmark" :size="14" />
                   {{ t("reader.addBookmark") }}
                 </button>
                 <div class="tb-more-sep" />
-                <button role="menuitem" :class="{ on: book.isFavorite }" @click="pickMore(favorite)">
+                <button type="button" role="menuitem" :class="{ on: book.isFavorite }" @click="pickMore(favorite)">
                   <Icon :name="book.isFavorite ? 'star-fill' : 'star'" :size="14" />
                   {{ book.isFavorite ? t("library.unfavorite") : t("library.favorite") }}
                 </button>
-                <button role="menuitem" :class="{ on: book.isFinished }" @click="pickMore(finish)">
+                <button type="button" role="menuitem" :class="{ on: book.isFinished }" @click="pickMore(finish)">
                   <Icon name="check-all" :size="14" />
                   {{ book.isFinished ? t("library.markUnfinished") : t("library.markFinished") }}
                 </button>
                 <button
+                  type="button"
                   role="menuitem"
                   :class="{ on: ui.focusMode }"
                   @click="pickMore(() => ui.setFocusMode(!ui.focusMode))"

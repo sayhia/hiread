@@ -15,6 +15,8 @@ marked.setOptions({ breaks: true, gfm: true });
 const DROP_TAGS = new Set([
   "script", "style", "iframe", "object", "embed", "noscript",
   "template", "link", "meta", "form", "input", "button", "svg",
+  "math", "textarea", "title", "xmp", "select", "option",
+  "audio", "video", "base",
 ]);
 
 // Elements kept as-is. Anything else is unwrapped to its children.
@@ -35,6 +37,7 @@ const ALLOWED_ATTRS: Record<string, Set<string>> = {
 };
 
 const SAFE_HREF = /^(https?:|mailto:)/i;
+const MAX_TABLE_SPAN = 100;
 
 function sanitizeElement(el: Element) {
   // Depth-first: process children before the element may be unwrapped.
@@ -57,9 +60,24 @@ function sanitizeElement(el: Element) {
       el.removeAttribute(attr.name);
     }
   }
+  if (tag === "td" || tag === "th") {
+    for (const spanAttr of ["colspan", "rowspan"] as const) {
+      const rawSpan = el.getAttribute(spanAttr);
+      if (rawSpan == null) continue;
+      const parsed = Number.parseInt(rawSpan, 10);
+      if (!Number.isFinite(parsed) || parsed < 1) {
+        el.removeAttribute(spanAttr);
+      } else if (parsed > MAX_TABLE_SPAN) {
+        el.setAttribute(spanAttr, String(MAX_TABLE_SPAN));
+      }
+    }
+  }
   if (tag === "a") {
-    const href = (el.getAttribute("href") ?? "").trim();
-    if (SAFE_HREF.test(href)) {
+    const rawHref = (el.getAttribute("href") ?? "").trim();
+    const normalized = rawHref.replace(/[\u0000-\u001F\u007F\s]+/g, "");
+    if (SAFE_HREF.test(normalized)) {
+      el.setAttribute("href", normalized);
+      el.setAttribute("target", "_blank");
       el.setAttribute("rel", "noopener noreferrer nofollow");
     } else {
       el.removeAttribute("href");

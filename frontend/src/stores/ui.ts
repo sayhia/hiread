@@ -6,6 +6,7 @@ import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
 import i18n from "../i18n";
 import * as api from "../api";
+import { safeGet, safeKeys, safeRemove, safeSet } from "../lib/storage";
 import type { BookSort, LibraryQuery } from "../types";
 import type { InstalledFont } from "../../bindings/hiread/internal/db/models";
 import { APP_ICONS, iconPng, iconSvg, type AppIcon } from "../lib/appIcon";
@@ -44,7 +45,7 @@ export const ACCENT_KEYS = [
 export type Density = "compact" | "cozy" | "spacious";
 /** How the library grid draws a book: a cover wall, or a denser list row. */
 export type ViewMode = "grid" | "list";
-export type StartupView = "all" | "reading" | "favorite" | "finished" | "highlights" | "last";
+export type StartupView = "all" | "reading" | "favorite" | "finished" | "highlights" | "stats" | "last";
 export type ReaderFont = "serif" | "sans" | "hyperlegible";
 
 export const READER_FONTS: Record<ReaderFont, { stack: string; adjust: string }> = {
@@ -111,28 +112,28 @@ export interface Prefs {
 
 const ls = {
   oneOf: <T extends string>(k: string, allowed: readonly T[], fallback: T): T => {
-    const v = localStorage.getItem(k);
+    const v = safeGet(k);
     return v != null && (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
   },
   num: (k: string, fallback: number, min: number, max: number) => {
-    const v = localStorage.getItem(k);
+    const v = safeGet(k);
     if (v == null) return fallback;
     const n = Number(v);
     if (!Number.isFinite(n)) return fallback;
     return clamp(n, min, max);
   },
   bool: (k: string, fallback: boolean) => {
-    const v = localStorage.getItem(k);
+    const v = safeGet(k);
     return v == null ? fallback : v === "1";
   },
   // A #rrggbb hex — the shape <input type="color"> emits; anything else
   // (corrupt value, older format) falls back rather than reaching the CSS.
   hex: (k: string, fallback: string) => {
-    const v = localStorage.getItem(k);
+    const v = safeGet(k);
     return v != null && /^#[0-9a-fA-F]{6}$/.test(v) ? v : fallback;
   },
   set: (k: string, v: string | number | boolean) =>
-    localStorage.setItem(k, typeof v === "boolean" ? (v ? "1" : "0") : String(v)),
+    safeSet(k, typeof v === "boolean" ? (v ? "1" : "0") : String(v)),
 };
 
 const PREF_KEYS: (keyof Prefs)[] = [
@@ -163,8 +164,9 @@ function watchSystemDark(): { prefersDark: import("vue").Ref<boolean> } {
   const prefersDark = ref<boolean>(mq?.matches ?? false);
   if (mq) {
     const onChange = (e: MediaQueryListEvent) => { prefersDark.value = e.matches; };
+    const legacyMq = mq as MediaQueryList & { addListener?: (fn: (e: MediaQueryListEvent) => void) => void };
     if (typeof mq.addEventListener === "function") mq.addEventListener("change", onChange);
-    else if (typeof (mq as any).addListener === "function") (mq as any).addListener(onChange);
+    else if (typeof legacyMq.addListener === "function") legacyMq.addListener(onChange);
   }
   return { prefersDark };
 }
@@ -177,9 +179,9 @@ function loadReaderFont(): string {
   // "downloaded:<id>" — the resolver maps an unknown/deleted one back to a
   // bundled face. Empty falls back to the legacy serif flag, else sans (hiread's
   // cool-tech default).
-  const v = localStorage.getItem("readerFont");
+  const v = safeGet("readerFont");
   if (v) return v;
-  return localStorage.getItem("useSerif") === "1" ? "serif" : "sans";
+  return safeGet("useSerif") === "1" ? "serif" : "sans";
 }
 
 function loadPrefs(): Prefs {
@@ -199,7 +201,7 @@ function loadPrefs(): Prefs {
     markFinishedAtEnd: ls.bool("pref.markFinishedAtEnd", true),
     startupView: ls.oneOf<StartupView>(
       "pref.startupView",
-      ["all", "reading", "favorite", "finished", "highlights", "last"],
+      ["all", "reading", "favorite", "finished", "highlights", "stats", "last"],
       "reading",
     ),
   };
@@ -230,7 +232,7 @@ export const useUi = defineStore("ui", () => {
   const bookSort = ref<BookSort>(
     ls.oneOf<BookSort>("bookSort", ["recent", "added", "title", "author", "progress"], "recent"),
   );
-  const middlePane = ref<"library" | "highlights">("library");
+  const middlePane = ref<"library" | "highlights" | "stats">("library");
   const pendingHighlightId = ref<number | null>(null);
   /** The chapter the reader should open at, set alongside pendingHighlightId
    *  (and by a search hit) so the reader lands on the right chapter rather than
@@ -242,6 +244,17 @@ export const useUi = defineStore("ui", () => {
   const tocSearchTick = ref(0);
   function requestTocSearch() {
     tocSearchTick.value += 1;
+  }
+  /** One-shot request from any surface (e.g. HighlightPopover, reader toolbar) to
+   *  open the AI assistant in a specific mode with an optional initial prompt. */
+  const aiRequest = ref<{ mode: "ask" | "chat"; prompt?: string; bookId?: number | null } | null>(null);
+  function requestAi(prompt?: string, mode: "ask" | "chat" = "ask", bookId?: number | null) {
+    aiRequest.value = { mode, prompt, bookId };
+  }
+  function consumeAiRequest() {
+    const req = aiRequest.value;
+    aiRequest.value = null;
+    return req;
   }
 
   const theme = ref<Theme>(ls.oneOf<Theme>("theme", ["light", "dark", "auto"], "light"));
@@ -261,7 +274,7 @@ export const useUi = defineStore("ui", () => {
   const density = ref<Density>(ls.oneOf<Density>("density", ["compact", "cozy", "spacious"], "cozy"));
   const viewMode = ref<ViewMode>(ls.oneOf<ViewMode>("viewMode", ["grid", "list"], "grid"));
   const readerFont = ref<string>(loadReaderFont());
-  const uiFont = ref<string>(localStorage.getItem("uiFont") ?? "default");
+  const uiFont = ref<string>(safeGet("uiFont") ?? "default");
   // Downloaded fonts (from the backend) — used to resolve a "downloaded:<id>"
   // choice to its family and to drive the @font-face block. App.vue seeds this
   // on mount and refreshes it after a download / delete.
@@ -289,7 +302,7 @@ export const useUi = defineStore("ui", () => {
   const D = READER_DEFAULTS;
   function loadTracking(bookId: number | null): number {
     const key = bookId != null ? `book${bookId}.readerTracking` : "readerTracking";
-    const raw = localStorage.getItem(key) ?? (bookId != null ? localStorage.getItem("readerTracking") : null);
+    const raw = safeGet(key) ?? (bookId != null ? safeGet("readerTracking") : null);
     if (raw == null) return D.readerTracking;
     const n = Number(raw);
     return migrateTracking(Number.isFinite(n) ? n : D.readerTracking);
@@ -297,20 +310,20 @@ export const useUi = defineStore("ui", () => {
   /** One-shot: leading and para-gap used to be percent / hundredths-em.
    *  After this flag is set they are pixels, so a stored 180 is 180px
    *  and must not be read as 180%. */
-  if (localStorage.getItem("reading.pxUnits") !== "1") {
+  if (safeGet("reading.pxUnits") !== "1") {
     const convert = (key: string, migrate: (n: number) => number) => {
-      const raw = localStorage.getItem(key);
+      const raw = safeGet(key);
       if (raw == null) return;
       const n = Number(raw);
       if (!Number.isFinite(n)) return;
       const next = migrate(n);
-      if (next !== n) localStorage.setItem(key, String(next));
+      if (next !== n) safeSet(key, String(next));
     };
-    for (const key of Object.keys(localStorage)) {
+    for (const key of safeKeys()) {
       if (key === "readerLeading" || key.endsWith(".readerLeading")) convert(key, migrateLeading);
       if (key === "readerParaGap" || key.endsWith(".readerParaGap")) convert(key, migrateParaGap);
     }
-    localStorage.setItem("reading.pxUnits", "1");
+    safeSet("reading.pxUnits", "1");
   }
   const readerSize = ref(ls.num("readerSize", D.readerSize, READER_BOUNDS.size.min, READER_BOUNDS.size.max));
   const readerLeading = ref(ls.num("readerLeading", D.readerLeading, READER_BOUNDS.leading.min, READER_BOUNDS.leading.max));
@@ -346,11 +359,11 @@ export const useUi = defineStore("ui", () => {
   // values to the current textures before reading, so nobody loses the
   // texture they had chosen.
   {
-    const v = localStorage.getItem("readerTexture");
-    if (v === "1") localStorage.setItem("readerTexture", "wood");
-    else if (v === "0") localStorage.setItem("readerTexture", "none");
+    const v = safeGet("readerTexture");
+    if (v === "1") safeSet("readerTexture", "wood");
+    else if (v === "0") safeSet("readerTexture", "none");
     else if (v === "fine" || v === "coarse" || v === "linen" || v === "watercolor")
-      localStorage.setItem("readerTexture", "wood");
+      safeSet("readerTexture", "wood");
   }
   const readerTexture = ref<ReaderTexture>(
     ls.oneOf<ReaderTexture>("readerTexture", TEXTURE_KEYS, D.readerTexture),
@@ -401,6 +414,11 @@ export const useUi = defineStore("ui", () => {
   function showHighlights() {
     ls.set("lastView", JSON.stringify({ pane: "highlights" }));
     middlePane.value = "highlights";
+    selectedBookId.value = null;
+  }
+  function showStats() {
+    ls.set("lastView", JSON.stringify({ pane: "stats" }));
+    middlePane.value = "stats";
     selectedBookId.value = null;
   }
   // Open the book at the chapter the highlight lives in, stashing the highlight
@@ -660,7 +678,7 @@ export const useUi = defineStore("ui", () => {
       case "font":
         // The font carries a migration from an older key, which loadReaderFont
         // owns; the book's copy, when it has one, wins over all of it.
-        return localStorage.getItem(bookKey) ?? loadReaderFont();
+        return safeGet(bookKey) ?? loadReaderFont();
     }
   }
 
@@ -676,7 +694,7 @@ export const useUi = defineStore("ui", () => {
   /** Called as a book opens and as it closes (with null). A book that has its
    *  own settings gets them; anything else reads the global set. */
   function useBookProfile(bookId: number | null) {
-    const next = bookId != null && localStorage.getItem(`book${bookId}.on`) === "1" ? bookId : null;
+    const next = bookId != null && safeGet(`book${bookId}.on`) === "1" ? bookId : null;
     if (next === profileBookId.value) return;
     profileBookId.value = next;
     loadReading();
@@ -688,7 +706,7 @@ export const useUi = defineStore("ui", () => {
   function setPerBook(bookId: number, on: boolean) {
     if (on) {
       // Seed from what is on screen, so turning it on changes nothing yet.
-      localStorage.setItem(`book${bookId}.on`, "1");
+      safeSet(`book${bookId}.on`, "1");
       profileBookId.value = bookId;
       setReaderFont(readerFont.value);
       setReaderPaper(readerPaper.value);
@@ -717,8 +735,8 @@ export const useUi = defineStore("ui", () => {
       });
       return;
     }
-    for (const name of READING_KEYS) localStorage.removeItem(`book${bookId}.${name}`);
-    localStorage.removeItem(`book${bookId}.on`);
+    for (const name of READING_KEYS) safeRemove(`book${bookId}.${name}`);
+    safeRemove(`book${bookId}.on`);
     profileBookId.value = null;
     loadReading();
   }
@@ -756,7 +774,7 @@ export const useUi = defineStore("ui", () => {
 
   return {
     query, queryLabel, selectedBookId, filterText, bookSort,
-    middlePane, pendingHighlightId, pendingChapterIndex, pendingSnippet, tocSearchTick,
+    middlePane, pendingHighlightId, pendingChapterIndex, pendingSnippet, tocSearchTick, aiRequest,
     theme, resolvedTheme, darkShade, accent, customAccent, appIcon, iconSrc, iconMark, density, viewMode, readerFont, uiFont, installedFonts,
     readerSize, readerLeading, readerWidth,
     readerTracking, readerParaGap, readerPadX, readerPadY,
@@ -778,8 +796,8 @@ export const useUi = defineStore("ui", () => {
     sidebarWidth, aiWidth,
     prefs, focusMode, aiOpen,
     select, openBook, openBookAt, setFilterText, setBookSort,
-    showHighlights, openHighlight, consumePendingHighlight, consumePendingChapter, consumePendingSnippet,
-    requestTocSearch,
+    showHighlights, showStats, openHighlight, consumePendingHighlight, consumePendingChapter, consumePendingSnippet,
+    requestTocSearch, requestAi, consumeAiRequest,
     setTheme, setDarkShade, setAccent, setCustomAccent, setAppIcon, setDensity, setViewMode, setReaderFont, setReader, setPanel,
     setUiFont, setInstalledFonts,
     setPref, setFocusMode, setAiOpen,

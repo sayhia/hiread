@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"path/filepath"
 	"sync"
-	"time"
 
 	"hiread/internal/db"
 )
@@ -37,8 +36,11 @@ func New(dataDir string) (*State, error) {
 }
 
 // defaultClient is the HTTP client used until network settings are applied.
+// It goes through BuildClient so the pre-settings window still sends the same
+// User-Agent / Accept-Language and shares the same connection-pool tuning; a
+// bare client here would quietly differ from the one settings swaps in.
 func defaultClient() *http.Client {
-	return &http.Client{Timeout: 30 * time.Second}
+	return BuildClient(30, "system")
 }
 
 // Close releases the database pools.

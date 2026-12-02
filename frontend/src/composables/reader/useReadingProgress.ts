@@ -184,6 +184,10 @@ export function useReadingProgress(opts: {
   }
 
   onBeforeUnmount(() => {
+    if (scrollRaf) {
+      cancelAnimationFrame(scrollRaf);
+      scrollRaf = 0;
+    }
     window.clearTimeout(saveTimer);
     saveProgress();
   });

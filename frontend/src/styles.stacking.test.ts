@@ -13,9 +13,17 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 
+/** Resolve recursive `@import` directives so split stylesheets preserve invariants. */
+function loadCssWithImports(fileUrl: URL): string {
+  const content = readFileSync(fileUrl.pathname, "utf8");
+  return content.replace(/@import\s+["'](.+?)["']\s*;/g, (_, importPath) => {
+    return loadCssWithImports(new URL(importPath, fileUrl));
+  });
+}
+
 // Read straight off disk, so the test checks exactly the stylesheet the app
 // ships rather than a copy of the numbers.
-const css = readFileSync(new URL("./styles.css", import.meta.url).pathname, "utf8");
+const css = loadCssWithImports(new URL("./styles.css", import.meta.url));
 
 /** The declarations of the first rule whose selector list is exactly `sel`. */
 function rule(sel: string): string {
