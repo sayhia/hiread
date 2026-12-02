@@ -139,6 +139,10 @@ func InitUpdater() error {
 		// The release workflow publishes SHA256SUMS.txt, so the download is
 		// verified against it while streaming.
 		ChecksumAsset: "SHA256SUMS.txt",
+		// The default matcher looks for "darwin"/"arm64" in the asset name, but
+		// this repo publishes Hiread-<ver>-macOS-AppleSilicon / -macOS-Intel,
+		// so the default never finds a macOS build. Match our own naming.
+		AssetMatcher: assetMatcher,
 	})
 	if err != nil {
 		return apperr.Wrap("updater", err)
@@ -179,4 +183,58 @@ func (s *SystemService) RestartApp() error {
 		return apperr.Code("updaterUnavailable")
 	}
 	return app.Updater.Restart(context.Background())
+}
+
+// assetMatcher picks the release asset for this machine from the names the
+// release workflow publishes: Hiread-<ver>-macOS-{AppleSilicon,Intel}.dmg/.zip,
+// Hiread-<ver>-linux-<arch>.* (AppImage preferred), and
+// Hiread-<ver>-windows-<arch>-setup.exe / .zip.
+//
+// The provider's DefaultAssetMatcher requires the literal "darwin"/"arm64"
+// tokens, which none of the macOS asset names contain, so it would report no
+// macOS update at all.
+func assetMatcher(_ updater.CheckRequest, assets []github.ReleaseAsset) int {
+	lower := make([]string, len(assets))
+	for i, a := range assets {
+		lower[i] = strings.ToLower(a.Name)
+	}
+	find := func(need ...string) int {
+		for i, name := range lower {
+			match := true
+			for _, token := range need {
+				if !strings.Contains(name, token) {
+					match = false
+					break
+				}
+			}
+			if match {
+				return i
+			}
+		}
+		return -1
+	}
+
+	switch runtime.GOOS {
+	case "darwin":
+		macArch := "applesilicon"
+		if runtime.GOARCH == "amd64" {
+			macArch = "intel"
+		}
+		// Prefer the .dmg installer; fall back to the .zip bundle.
+		if i := find("macos", macArch, ".dmg"); i >= 0 {
+			return i
+		}
+		return find("macos", macArch, ".zip")
+	case "windows":
+		if i := find("windows", "-setup.exe"); i >= 0 {
+			return i
+		}
+		return find("windows", runtime.GOARCH, ".zip")
+	case "linux":
+		if i := find("linux", runtime.GOARCH, ".appimage"); i >= 0 {
+			return i
+		}
+		return find("linux", runtime.GOARCH, ".tar.gz")
+	}
+	return -1
 }
