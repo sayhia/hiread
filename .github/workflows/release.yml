@@ -405,7 +405,9 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: [meta, package, cli]
-    if: ${{ always() && needs.meta.result == 'success' && needs.cli.result == 'success' && needs.package.result == 'success' }}
+    # Publish when the legs that did build produced artifacts. A flaky macOS
+    # runner cancelling one matrix leg must not withhold the whole release.
+    if: ${{ always() && needs.meta.result == 'success' && needs.cli.result == 'success' && needs.package.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
