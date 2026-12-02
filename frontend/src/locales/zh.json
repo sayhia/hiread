@@ -566,6 +566,10 @@
       "reportIssue": "报告问题",
       "releaseNotes": "更新日志",
       "copyDiag": "点击复制版本与平台信息（提问题时贴上）",
+      "autoCheck": "自动检查更新",
+      "autoCheckDesc": "每 6 小时在后台检查一次新版本。",
+      "autoDownload": "自动下载更新",
+      "autoDownloadDesc": "发现新版本后自动下载并校验，重启时应用。",
       "diagCopied": "已复制诊断信息"
     },
     "ai": {

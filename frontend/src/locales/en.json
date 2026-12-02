@@ -566,6 +566,10 @@
       "reportIssue": "Report an issue",
       "releaseNotes": "Release notes",
       "copyDiag": "Click to copy version + platform (paste into bug reports)",
+      "autoCheck": "Check for updates automatically",
+      "autoCheckDesc": "Look for a newer release in the background every six hours.",
+      "autoDownload": "Download updates automatically",
+      "autoDownloadDesc": "Fetch and verify a new release when found; it is applied when you restart.",
       "diagCopied": "Diagnostics copied"
     },
     "ai": {

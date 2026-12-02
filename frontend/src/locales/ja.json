@@ -566,6 +566,10 @@
       "reportIssue": "問題を報告",
       "releaseNotes": "リリースノート",
       "copyDiag": "クリックでバージョンとプラットフォームをコピー（報告に貼付）",
+      "autoCheck": "自動で更新を確認",
+      "autoCheckDesc": "6 時間ごとにバックグラウンドで新しいリリースを確認します。",
+      "autoDownload": "更新を自動でダウンロード",
+      "autoDownloadDesc": "見つかった更新を自動で取得・検証し、再起動時に適用します。",
       "diagCopied": "診断情報をコピーしました"
     },
     "ai": {
