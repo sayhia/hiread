@@ -782,7 +782,7 @@
     "download": "Download",
     "install": "Download & install",
     "installing": "Downloading… {percent}%",
-    "ready": "Update downloaded — restart to finish",
+    "ready": "Update downloaded — click Restart now to apply it. Quitting and reopening manually will not.",
     "restart": "Restart now"
   },
   "library": {
