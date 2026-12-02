@@ -132,7 +132,7 @@ func main() {
 
 	// The in-app updater is optional: a failure here (offline, misconfig) must
 	// not stop the app from starting — the About pane reports it instead.
-	if err := services.InitUpdater(); err != nil {
+	if err := services.InitUpdater(state); err != nil {
 		log.Printf("hiread: updater unavailable: %v", err)
 	}
 

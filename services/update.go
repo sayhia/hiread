@@ -23,6 +23,8 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/updater/providers/github"
 
 	"hiread/internal/apperr"
+	"hiread/internal/appstate"
+	"hiread/internal/db"
 )
 
 // appVersion is the running build's version. The release workflow overwrites
@@ -129,7 +131,7 @@ func versionLess(a, b string) bool {
 // v3.0.0 does not render the updater's own window yet ("Not yet wired in v1"),
 // so the About pane drives the flow — Check, DownloadAndInstall, Restart — and
 // shows progress from the wails:updater:* events itself.
-func InitUpdater() error {
+func InitUpdater(state *appstate.State) error {
 	app := application.Get()
 	if app == nil {
 		return apperr.Code("updaterUnavailable")
@@ -147,10 +149,48 @@ func InitUpdater() error {
 	if err != nil {
 		return apperr.Wrap("updater", err)
 	}
-	return app.Updater.Init(updater.Config{
+	if err := app.Updater.Init(updater.Config{
 		CurrentVersion: appVersion,
 		Providers:      []updater.Provider{provider},
-	})
+	}); err != nil {
+		return err
+	}
+	go autoUpdateLoop(app, state)
+	return nil
+}
+
+// autoUpdateLoop checks shortly after launch and then every six hours, and
+// downloads in the background when the user allows it. It never restarts on
+// its own: a reading session must not be interrupted, so the About pane offers
+// the restart.
+func autoUpdateLoop(app *application.App, state *appstate.State) {
+	time.Sleep(10 * time.Second)
+	for {
+		if settingBool(state, "update_auto_check", true) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			rel, err := app.Updater.Check(ctx)
+			cancel()
+			if err == nil && rel != nil && settingBool(state, "update_auto_download", true) {
+				dlCtx, dlCancel := context.WithTimeout(context.Background(), 15*time.Minute)
+				_ = app.Updater.DownloadAndInstall(dlCtx)
+				dlCancel()
+			}
+		}
+		time.Sleep(6 * time.Hour)
+	}
+}
+
+// settingBool reads a boolean setting stored as "1"/"0" (SettingFlag).
+func settingBool(state *appstate.State, key string, def bool) bool {
+	v, err := db.GetSetting(context.Background(), state.DB.R, key)
+	if err != nil || v == nil {
+		return def
+	}
+	s := strings.TrimSpace(*v)
+	if s == "" {
+		return def
+	}
+	return s != "0" && s != "false"
 }
 
 // DownloadAndInstallUpdate runs a fresh check and, when a newer release
