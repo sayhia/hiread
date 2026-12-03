@@ -7,18 +7,20 @@
 
 import { onMounted, onUnmounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { Browser, Events } from "@wailsio/runtime";
+import { Browser } from "@wailsio/runtime";
 import * as api from "../../api";
 import { useUi } from "../../stores/ui";
-import { reportError, toast } from "../../stores/toasts";
+import { useUpdate } from "../../stores/update";
+import { toast } from "../../stores/toasts";
 import { copyText } from "../../lib/clipboard";
 import { formatFileSize } from "../../lib/bookMeta";
-import type { AppInfo, StorageStats, UpdateInfo } from "../../types";
+import type { AppInfo, StorageStats } from "../../types";
 import Icon from "../Icon.vue";
 import SettingFlag from "./SettingFlag.vue";
 
 const { t, locale } = useI18n();
 const ui = useUi();
+const { phase, latest, releaseUrl, percent, check, install, restart } = useUpdate();
 
 // Build identity from the backend (the Go const is the single source of
 // truth). A fallback version keeps the pane sensible if the call fails.
@@ -55,65 +57,10 @@ function openLink(url: string): void {
   Browser.OpenURL(safeUrl).catch(() => {});
 }
 
-// ── update check — real: the backend asks the release feed. ──
-const checking = ref(false);
-const update = ref<UpdateInfo | null>(null);
+// ── update check & install — shared with the header UpdateIndicator via useUpdate(). ──
 async function onCheck(): Promise<void> {
-  if (checking.value) return;
-  checking.value = true;
-  try {
-    update.value = await api.checkForUpdate();
-    if (!update.value.hasUpdate) toast.show(t("update.upToDate"));
-  } catch (e) {
-    reportError(e);
-  } finally {
-    checking.value = false;
-  }
-}
-
-// ── in-app update: download + verify through the Wails updater, then restart.
-// Progress arrives on the updater's own event (the package renders no window
-// in v3.0.0), so this pane owns the whole flow. ──
-const installing = ref(false);
-const updateReady = ref(false);
-const progressPct = ref(0);
-let offProgress: (() => void) | null = null;
-
-function onUpdateProgress(ev: { data?: unknown }): void {
-  const p = (ev.data ?? {}) as { written?: number; total?: number };
-  const total = Number(p.total ?? 0);
-  const written = Number(p.written ?? 0);
-  progressPct.value = total > 0 ? Math.min(100, Math.round((written / total) * 100)) : 0;
-}
-onMounted(() => {
-  offProgress = Events.On("wails:updater:download-progress", onUpdateProgress);
-});
-onUnmounted(() => {
-  offProgress?.();
-  offProgress = null;
-});
-
-async function onInstall(): Promise<void> {
-  if (installing.value) return;
-  installing.value = true;
-  updateReady.value = false;
-  progressPct.value = 0;
-  try {
-    await api.downloadAndInstallUpdate();
-    updateReady.value = true;
-  } catch (e) {
-    reportError(e);
-  } finally {
-    installing.value = false;
-  }
-}
-
-async function onRestart(): Promise<void> {
-  try {
-    await api.restartApp();
-  } catch (e) {
-    reportError(e);
-  }
+  await check(false);
+  if (phase.value === "uptodate") toast.show(t("update.upToDate"));
 }
 
 // ── copy diagnostics — version + platform, ready to paste into a report. ──
@@ -165,35 +112,35 @@ async function copyDiagnostics(): Promise<void> {
     </div>
 
     <!-- A found update surfaces inline, not just as a transient toast. -->
-    <div v-if="update?.hasUpdate" class="about-update">
+    <div v-if="phase === 'available' || phase === 'downloading'" class="about-update">
       <Icon name="sparkle" :size="14" />
-      <span>{{ t("update.available", { version: update.latest }) }}</span>
-      <button type="button" class="s-btn primary" :disabled="installing" @click="onInstall">
-        {{ installing ? t("update.installing", { percent: progressPct }) : t("update.install") }}
+      <span>{{ t("update.available", { version: latest }) }}</span>
+      <button type="button" class="s-btn primary" :disabled="phase === 'downloading'" @click="install">
+        {{ phase === 'downloading' ? t("update.installing", { percent }) : t("update.install") }}
       </button>
       <button
         type="button"
-        v-if="update.releaseUrl"
+        v-if="releaseUrl"
         class="s-btn ghost"
-        @click="openLink(update.releaseUrl)"
+        @click="openLink(releaseUrl)"
       >
         {{ t("update.download") }}
       </button>
     </div>
 
     <!-- Downloaded + verified: the helper swaps the binary on restart. -->
-    <div v-if="updateReady" class="about-update">
+    <div v-if="phase === 'ready'" class="about-update">
       <Icon name="check" :size="14" />
       <span>{{ t("update.ready") }}</span>
-      <button type="button" class="s-btn primary" @click="onRestart">
+      <button type="button" class="s-btn primary" @click="restart">
         {{ t("update.restart") }}
       </button>
     </div>
 
     <div class="about-actions">
-      <button type="button" class="about-btn" @click="onCheck" :disabled="checking">
-        <Icon name="refresh" :size="14" :class="checking ? 'spinning' : ''" />
-        {{ checking ? t("update.checking") : t("update.checkButton") }}
+      <button type="button" class="about-btn" @click="onCheck" :disabled="phase === 'checking' || phase === 'downloading'">
+        <Icon name="refresh" :size="14" :class="phase === 'checking' ? 'spinning' : ''" />
+        {{ phase === 'checking' ? t("update.checking") : t("update.checkButton") }}
       </button>
       <button
         type="button"

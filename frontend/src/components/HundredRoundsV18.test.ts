@@ -177,4 +177,26 @@ describe("Hundred-Round V18 Optimization Suite", () => {
     eventHandlers.get("wails:updater:no-update")?.({});
     expect(store.phase.value).toBe("uptodate");
   });
+
+  it("AboutSection shares global update state with useUpdate()", async () => {
+    const { plugins } = makePlugins();
+    const store = useUpdate();
+    store.phase.value = "idle";
+    store.latest.value = "";
+    store.releaseUrl.value = "";
+    store.percent.value = 0;
+
+    const wrapper = mount(AboutSection, { global: { plugins } });
+    await flushPromises();
+    expect(wrapper.find(".about-update").exists()).toBe(false);
+
+    eventHandlers.get("wails:updater:update-available")?.({ data: { version: "0.9.0" } });
+    await flushPromises();
+    expect(wrapper.find(".about-update").exists()).toBe(true);
+    expect(wrapper.find(".about-update").text()).toContain("0.9.0");
+
+    eventHandlers.get("wails:updater:update-ready")?.({});
+    await flushPromises();
+    expect(wrapper.find(".about-update .s-btn.primary").text()).toBe(i18n.global.t("update.restart"));
+  });
 });
