@@ -529,7 +529,7 @@ onUnmounted(() => {
           </span>
           <div class="ai-asst-head-actions">
             <button
-              v-if="(mode === 'ask' || mode === 'chat') && activeTurns.some((tn) => tn.answer.trim())"
+              v-if="activeTurns.some((tn) => tn.answer.trim())"
               type="button"
               class="tb-btn"
               @click="exportConversation"
@@ -539,7 +539,7 @@ onUnmounted(() => {
               <Icon name="share" :size="14" />
             </button>
             <button
-              v-if="(mode === 'ask' || mode === 'chat') && activeTurns.some((tn) => tn.answer.trim())"
+              v-if="activeTurns.some((tn) => tn.answer.trim())"
               type="button"
               class="tb-btn"
               @click="copyConversation"
@@ -549,7 +549,7 @@ onUnmounted(() => {
               <Icon name="copy" :size="14" />
             </button>
             <button
-              v-if="(mode === 'ask' || mode === 'chat') && activeTurns.length"
+              v-if="activeTurns.length"
               type="button"
               class="tb-btn"
               @click="newConversation"
