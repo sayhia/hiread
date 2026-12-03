@@ -4,14 +4,21 @@
 // Restart action once it is staged. The dialog stays out of the way — the
 // About pane keeps the detailed toggles.
 
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { Browser } from "@wailsio/runtime";
 import { useUpdate } from "../stores/update";
 import Icon from "./Icon.vue";
 
 const { t } = useI18n();
-const { phase, latest, releaseUrl, percent, check, install, restart } = useUpdate();
+const { phase, latest, releaseUrl, percent, install, restart } = useUpdate();
+
+// Nothing to show until there is something to show: the icon only exists when
+// a release is available, downloading, or staged for restart. Manual checks
+// live in the About pane.
+const visible = computed(
+  () => phase.value === "available" || phase.value === "downloading" || phase.value === "ready",
+);
 
 const open = ref(false);
 const root = ref<HTMLElement | null>(null);
@@ -23,17 +30,7 @@ onMounted(() => document.addEventListener("pointerdown", onOutside));
 onBeforeUnmount(() => document.removeEventListener("pointerdown", onOutside));
 
 function act(): void {
-  if (phase.value === "available" || phase.value === "ready") {
-    open.value = !open.value;
-    return;
-  }
-  if (phase.value === "downloading" || phase.value === "checking") {
-    open.value = !open.value;
-    return;
-  }
-  // idle / uptodate / error: a manual check, then show its result.
-  open.value = true;
-  void check();
+  open.value = !open.value;
 }
 
 function openRelease(): void {
@@ -43,7 +40,7 @@ function openRelease(): void {
 </script>
 
 <template>
-  <div class="upd-ind" ref="root">
+  <div v-if="visible" class="upd-ind" ref="root">
     <button
       type="button"
       class="studio-icon-btn upd-btn"
@@ -64,19 +61,7 @@ function openRelease(): void {
     </button>
 
     <div v-if="open" class="upd-pop" role="dialog" :aria-label="t('update.indicator')">
-      <template v-if="phase === 'checking'">
-        <p class="upd-line">{{ t("update.checking") }}</p>
-      </template>
-      <template v-else-if="phase === 'uptodate'">
-        <p class="upd-line">{{ t("update.upToDate") }}</p>
-      </template>
-      <template v-else-if="phase === 'error'">
-        <p class="upd-line">{{ t("update.checkFailed") }}</p>
-        <div class="upd-actions">
-          <button type="button" class="s-btn" @click="check()">{{ t("common.retry") }}</button>
-        </div>
-      </template>
-      <template v-else-if="phase === 'available'">
+      <template v-if="phase === 'available'">
         <p class="upd-line strong">{{ t("update.available", { version: latest }) }}</p>
         <div class="upd-actions">
           <button type="button" class="s-btn primary" @click="install()">{{ t("update.install") }}</button>
