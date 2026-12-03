@@ -4,6 +4,7 @@ import { useUi } from "../stores/ui";
 import { isMac, modCombo } from "../lib/platform";
 import type { LibraryCounts } from "../types";
 import Icon from "./Icon.vue";
+import UpdateIndicator from "./UpdateIndicator.vue";
 
 defineProps<{
   dockCollapsed: boolean;
@@ -102,6 +103,7 @@ function toggleTheme() {
     </div>
 
     <div class="studio-header-right">
+      <UpdateIndicator />
       <button
         type="button"
         class="studio-icon-btn"
