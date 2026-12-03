@@ -5,16 +5,28 @@ import { createPinia, setActivePinia } from "pinia";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import i18n from "../i18n";
 
+const eventHandlers = new Map<string, (e: { data?: unknown }) => void>();
+const checkForUpdateMock = vi.fn(async () => ({ hasUpdate: false, latest: "1.9.0", releaseUrl: "" }));
+const downloadAndInstallUpdateMock = vi.fn(async () => {});
+const restartAppMock = vi.fn(async () => {});
+
 vi.mock("@wailsio/runtime", () => ({
   Browser: { OpenURL: vi.fn(async () => {}) },
-  Events: { On: () => () => {} },
+  Events: {
+    On: (name: string, cb: (e: { data?: unknown }) => void) => {
+      eventHandlers.set(name, cb);
+      return () => eventHandlers.delete(name);
+    },
+  },
 }));
 
 vi.mock("../api", () => ({
   aiConfigured: vi.fn(async () => true),
   appInfo: vi.fn(async () => ({ version: "1.9.0", os: "darwin", arch: "arm64" })),
   storageStats: vi.fn(async () => ({ bookCount: 12, chapterCount: 180, dbBytes: 1048576 })),
-  checkForUpdate: vi.fn(async () => ({ hasUpdate: false, latest: "1.9.0", releaseUrl: "" })),
+  checkForUpdate: () => checkForUpdateMock(),
+  downloadAndInstallUpdate: () => downloadAndInstallUpdateMock(),
+  restartApp: () => restartAppMock(),
   coverBytes: vi.fn(async () => new Uint8Array()),
   setBookFlag: vi.fn(async () => {}),
   setSetting: vi.fn(async () => {}),
@@ -25,6 +37,7 @@ vi.mock("../api", () => ({
 import TranslatePopover from "./reader/shared/TranslatePopover.vue";
 import ShelfShowcase from "./ShelfShowcase.vue";
 import AboutSection from "./settings/AboutSection.vue";
+import { useUpdate } from "../stores/update";
 
 function makePlugins() {
   const pinia = createPinia();
@@ -120,5 +133,48 @@ describe("Hundred-Round V18 Optimization Suite", () => {
     expect(writeText.mock.calls[0][0]).toContain("Hiread v1.9.0 (darwin/arm64)");
     expect(writeText.mock.calls[0][0]).toContain("books=12");
     expect(diagBtn.classes()).toContain("copied");
+  });
+
+  it("useUpdate guards concurrent check/install and syncs wails:updater:* events", async () => {
+    makePlugins();
+    const store = useUpdate();
+    store.phase.value = "idle";
+    store.latest.value = "";
+    store.releaseUrl.value = "";
+    store.percent.value = 0;
+    checkForUpdateMock.mockClear();
+    downloadAndInstallUpdateMock.mockClear();
+    restartAppMock.mockClear();
+
+    let resolveCheck!: (v: { hasUpdate: boolean; latest: string; releaseUrl: string }) => void;
+    checkForUpdateMock.mockImplementationOnce(
+      () => new Promise((r) => { resolveCheck = r; }),
+    );
+    const p1 = store.check(true);
+    expect(store.phase.value).toBe("checking");
+    const p2 = store.check(true);
+    await store.install();
+    expect(checkForUpdateMock).toHaveBeenCalledTimes(1);
+    expect(downloadAndInstallUpdateMock).not.toHaveBeenCalled();
+
+    resolveCheck({ hasUpdate: true, latest: "0.2.0", releaseUrl: "https://example.com/r" });
+    await Promise.all([p1, p2]);
+    expect(store.phase.value).toBe("available");
+    expect(store.latest.value).toBe("0.2.0");
+
+    downloadAndInstallUpdateMock.mockImplementationOnce(async () => {
+      eventHandlers.get("wails:updater:download-progress")?.({ data: { written: 30, total: 100 } });
+      expect(store.phase.value).toBe("downloading");
+      expect(store.percent.value).toBe(30);
+    });
+    await store.install();
+    expect(store.phase.value).toBe("ready");
+    expect(store.percent.value).toBe(100);
+
+    await store.restart();
+    expect(restartAppMock).toHaveBeenCalledTimes(1);
+
+    eventHandlers.get("wails:updater:no-update")?.({});
+    expect(store.phase.value).toBe("uptodate");
   });
 });

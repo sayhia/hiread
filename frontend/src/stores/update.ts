@@ -60,6 +60,8 @@ export function useUpdate() {
   wire();
 
   async function check(silent = false): Promise<void> {
+    if (phase.value === "checking" || phase.value === "downloading") return;
+    phase.value = "checking";
     try {
       const info = await api.checkForUpdate();
       releaseUrl.value = info.releaseUrl;
@@ -76,6 +78,7 @@ export function useUpdate() {
   }
 
   async function install(): Promise<void> {
+    if (phase.value === "downloading" || phase.value === "checking") return;
     phase.value = "downloading";
     percent.value = 0;
     try {
