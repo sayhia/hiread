@@ -37,6 +37,7 @@ vi.mock("../api", () => ({
 import TranslatePopover from "./reader/shared/TranslatePopover.vue";
 import ShelfShowcase from "./ShelfShowcase.vue";
 import AboutSection from "./settings/AboutSection.vue";
+import UpdateIndicator from "./UpdateIndicator.vue";
 import { useUpdate } from "../stores/update";
 
 function makePlugins() {
@@ -80,6 +81,7 @@ describe("Hundred-Round V18 Optimization Suite", () => {
     await wrapper.setProps({ busy: false });
     await chips[1].trigger("click");
     expect(onLang).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
   });
 
   it("Track B: ShelfShowcase renders interactive fan dots and switches spotlight on click or wheel", async () => {
@@ -198,5 +200,39 @@ describe("Hundred-Round V18 Optimization Suite", () => {
     eventHandlers.get("wails:updater:update-ready")?.({});
     await flushPromises();
     expect(wrapper.find(".about-update .s-btn.primary").text()).toBe(i18n.global.t("update.restart"));
+    wrapper.unmount();
+  });
+
+  it("UpdateIndicator stays hidden until actionable and closes popover on Escape or restart", async () => {
+    const { plugins } = makePlugins();
+    const store = useUpdate();
+    store.phase.value = "idle";
+    store.latest.value = "";
+    store.releaseUrl.value = "";
+    store.percent.value = 0;
+
+    const wrapper = mount(UpdateIndicator, { global: { plugins } });
+    expect(wrapper.find(".upd-ind").exists()).toBe(false);
+
+    store.phase.value = "available";
+    store.latest.value = "0.5.0";
+    await flushPromises();
+    expect(wrapper.find(".upd-ind").exists()).toBe(true);
+
+    await wrapper.find(".upd-btn").trigger("click");
+    expect(wrapper.find(".upd-pop").exists()).toBe(true);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await flushPromises();
+    expect(wrapper.find(".upd-pop").exists()).toBe(false);
+
+    store.phase.value = "ready";
+    await flushPromises();
+    await wrapper.find(".upd-btn").trigger("click");
+    expect(wrapper.find(".upd-pop").exists()).toBe(true);
+    await wrapper.find(".upd-pop .s-btn.primary").trigger("click");
+    expect(restartAppMock).toHaveBeenCalled();
+    expect(wrapper.find(".upd-pop").exists()).toBe(false);
+    wrapper.unmount();
   });
 });

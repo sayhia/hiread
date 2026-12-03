@@ -4,9 +4,10 @@
 // Restart action once it is staged. The dialog stays out of the way — the
 // About pane keeps the detailed toggles.
 
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Browser } from "@wailsio/runtime";
+import { useEscapeKey } from "../composables/useEscapeKey";
 import { useUpdate } from "../stores/update";
 import Icon from "./Icon.vue";
 
@@ -23,6 +24,14 @@ const visible = computed(
 const open = ref(false);
 const root = ref<HTMLElement | null>(null);
 
+useEscapeKey(() => {
+  open.value = false;
+}, open);
+
+watch(visible, (v) => {
+  if (!v) open.value = false;
+});
+
 function onOutside(e: MouseEvent): void {
   if (root.value && !root.value.contains(e.target as Node)) open.value = false;
 }
@@ -34,8 +43,14 @@ function act(): void {
 }
 
 function openRelease(): void {
-  const url = releaseUrl.value;
-  if (/^https?:\/\//i.test(url)) Browser.OpenURL(url).catch(() => {});
+  const safeUrl = releaseUrl.value.trim().replace(/[\u0000-\u001F\u007F\s]+/g, "");
+  if (/^https?:\/\//i.test(safeUrl)) Browser.OpenURL(safeUrl).catch(() => {});
+  open.value = false;
+}
+
+function onRestart(): void {
+  open.value = false;
+  void restart();
 }
 </script>
 
@@ -53,7 +68,7 @@ function openRelease(): void {
       <Icon
         name="refresh"
         :size="16"
-        :class="{ spinning: phase === 'checking' || phase === 'downloading' }"
+        :class="{ spinning: phase === 'downloading' }"
       />
       <span v-if="phase === 'downloading'" class="upd-pct">{{ percent }}</span>
       <span v-else-if="phase === 'available'" class="upd-dot" aria-hidden="true" />
@@ -77,7 +92,7 @@ function openRelease(): void {
       <template v-else-if="phase === 'ready'">
         <p class="upd-line strong">{{ t("update.readyShort") }}</p>
         <div class="upd-actions">
-          <button type="button" class="s-btn primary" @click="restart()">{{ t("update.restart") }}</button>
+          <button type="button" class="s-btn primary" @click="onRestart">{{ t("update.restart") }}</button>
         </div>
       </template>
     </div>
