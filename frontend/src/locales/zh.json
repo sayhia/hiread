@@ -787,7 +787,10 @@
     "install": "下载并安装",
     "installing": "下载中… {percent}%",
     "ready": "更新已下载，请点「立即重启」应用；手动退出再打开不会生效。",
-    "restart": "立即重启"
+    "restart": "立即重启",
+    "indicator": "软件更新",
+    "readyShort": "重启即可完成更新",
+    "checkFailed": "检查更新失败"
   },
   "library": {
     "addBooks": "添加书籍",

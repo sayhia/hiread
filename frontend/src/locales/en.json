@@ -787,7 +787,10 @@
     "install": "Download & install",
     "installing": "Downloading… {percent}%",
     "ready": "Update downloaded — click Restart now to apply it. Quitting and reopening manually will not.",
-    "restart": "Restart now"
+    "restart": "Restart now",
+    "indicator": "Software update",
+    "readyShort": "Restart to finish the update",
+    "checkFailed": "Update check failed"
   },
   "library": {
     "addBooks": "Add books",

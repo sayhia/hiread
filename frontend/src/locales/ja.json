@@ -787,7 +787,10 @@
     "install": "ダウンロードしてインストール",
     "installing": "ダウンロード中… {percent}%",
     "ready": "更新をダウンロードしました。「今すぐ再起動」で適用されます。手動で起動し直しても反映されません。",
-    "restart": "今すぐ再起動"
+    "restart": "今すぐ再起動",
+    "indicator": "ソフトウェア更新",
+    "readyShort": "再起動で更新が完了します",
+    "checkFailed": "更新の確認に失敗しました"
   },
   "library": {
     "addBooks": "本を追加",
